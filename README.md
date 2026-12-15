@@ -19,13 +19,15 @@ This repository is only where the downloads live. The source is private.
 
 **[Open the web reader →](https://adistantpast.github.io/spine-releases/)**
 
-Drop a `.spinebook` onto that page and read it. It works in any browser — a
-Mac, an iPhone, a Windows PC, a Chromebook — and there is nothing to install,
-no account, and no upload. The file is read from your own device; there is no
-server for it to go to.
+Open **Import** to select an M4B, MP3, M4A, MP4, or Spine book. Use
+**Open an audiobook folder** to play a folder of chapter files as one book.
+Spine sorts the tracks in numeric filename order and saves one listening
+position. If your browser has no folder picker, select the chapter files
+together using **Or open a file**.
 
-It plays and reads books; it does not make them. Transcribing a new book is
-what the Windows app below is for.
+Audio stays on your device. The web reader saves a local copy of direct
+audio imports for offline playback when browser storage is available.
+Use the Windows app if you also want to transcribe an audiobook.
 
 ### Make it an app
 
@@ -35,7 +37,7 @@ The reader can install itself, with no app store and nothing to approve:
 |---|---|
 | **Mac, Chrome or Edge** | the install icon in the address bar, right-hand end |
 | **Mac, Safari** | **File → Add to Dock** — needs macOS Sonoma or newer |
-| **iPhone or iPad** | Share → **Add to Home Screen** |
+| **iPhone or iPad** | Safari → Share → **Add to Home Screen** → **Open as Web App** |
 | **Windows, Chrome or Edge** | the install icon in the address bar |
 
 You get a real icon, its own window with no browser around it, and it opens

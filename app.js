@@ -50,6 +50,7 @@ const $ = id => document.getElementById(id);
   };
 })();
 const audio = $("audio");
+const bookAudio = typeof audiobookPlayer === "function" ? audiobookPlayer(audio) : null;
 
 const PAGE_SECONDS = 12 * 60;   // long chapters get split so the DOM stays light
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -171,6 +172,87 @@ function haptic(kind) {
   try { n.haptic(kind); } catch (e) { /* older companion build */ }
 }
 
+const VOL_BODY = '<path d="M4 9h4l5-4v14l-5-4H4z"/>';
+const VOL_ON_ICON = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+  stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+  ${VOL_BODY}<path d="M15.4 9.6a3.4 3.4 0 0 1 0 4.8"/>
+  <path d="M18 7.1a6.9 6.9 0 0 1 0 9.8"/></svg>`;
+const VOL_LOW_ICON = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+  stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+  ${VOL_BODY}<path d="M15.4 9.6a3.4 3.4 0 0 1 0 4.8"/></svg>`;
+const VOL_OFF_ICON = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+  stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+  ${VOL_BODY}<path d="M15.6 9.9l4.4 4.2M20 9.9l-4.4 4.2"/></svg>`;
+const VOL_KEY = "spine.volume";
+
+function volIcon(v) {
+  return v <= 0.001 ? VOL_OFF_ICON : v < 0.5 ? VOL_LOW_ICON : VOL_ON_ICON;
+}
+
+function paintVol() {
+  const b = $("btnVol");
+  if (!b) return;
+  b.innerHTML = volIcon(audio.volume);
+  b.title = `Volume ${Math.round(audio.volume * 100)}%`;
+  b.classList.toggle("off", audio.volume <= 0.001);
+}
+
+function applyVolume(v, save) {
+  audio.volume = Math.min(1, Math.max(0, v));
+  const r = $("volRange");
+  if (r) r.value = String(Math.round(audio.volume * 100));
+  if (document.activeElement !== $("volNumber")) $("volNumber").value = r.value;
+  r.style.setProperty("--level", r.value + "%");
+  paintVol();
+  if (save) { try { localStorage.setItem(VOL_KEY, String(audio.volume)); } catch (e) {} }
+}
+
+(() => {
+  const wrap = $("volWrap"), btn = $("btnVol"), pop = $("volPop"), range = $("volRange");
+  if (!wrap || !btn || !pop || !range) return;      // the phone has hardware keys
+  let saved = 1;
+  try { const s = parseFloat(localStorage.getItem(VOL_KEY)); if (s >= 0 && s <= 1) saved = s; }
+  catch (e) { /* first run */ }
+  applyVolume(saved, false);
+
+  const number = $("volNumber");
+  const normalize = () => { number.value = String(Math.round(audio.volume * 100)); };
+  const close = () => {
+    normalize();
+    pop.hidden = true;
+    wrap.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+  };
+  btn.onclick = e => {
+    e.stopPropagation();
+    if (!pop.hidden) { close(); return; }
+    pop.hidden = false;
+    wrap.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+    range.focus();
+  };
+  range.oninput = () => applyVolume(+range.value / 100, true);
+  number.onfocus = () => number.select();
+  number.oninput = () => {
+    if (Number.isFinite(number.valueAsNumber))
+      applyVolume(Math.round(number.valueAsNumber) / 100, true);
+  };
+  number.onblur = normalize;
+  number.onkeydown = e => {
+    if (e.key === "Enter" || e.key === "Escape") {
+      e.preventDefault();
+      close();
+      btn.focus();
+    }
+  };
+  /* Anywhere else closes it, and the slider's own clicks must not count as
+     anywhere else — the same pairing the sync panel uses. */
+  document.addEventListener("click", e => {
+    if (!pop.hidden && !wrap.contains(e.target)) close();
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+})();
+
 function toast(msg) {
   const t = $("toast");
   t.textContent = msg; t.hidden = false;
@@ -208,15 +290,17 @@ $("btnImport").onclick = () => {
       <button class="btn" id="codeGo">Get the book</button>
     </div>
     <div id="recvBox"></div>
+    <button class="row stack" id="importAudioFolder">Open an audiobook folder</button>
     <div class="row stack" id="addFromFile">
       <span class="row-n">Or open a file</span>
-      <span class="row-sub">A .spinebook someone sent you. Whatever it has been
-        renamed to along the way — the reader looks inside it.</span>
+      <span class="row-sub">Choose an M4B, MP3, M4A, MP4, or Spine book. Select multiple tracks to make one audiobook.</span>
     </div>
     <p class="hint">Codes last about a day. The book travels encrypted — only
       the code opens it. Nothing is uploaded from here.</p>`;
 
   $("addFromFile").onclick = () => $("filePick").click();
+  $("importAudioFolder").hidden = !("webkitdirectory" in $("folderPick"));
+  $("importAudioFolder").onclick = () => $("folderPick").click();
 
   const go = async () => {
     const code = $("codeIn").value.trim();
@@ -259,6 +343,10 @@ async function loadBook(id, startAt = "last") {
   const b = await api(`/api/book/${id}`);
   if (b.error) return toast(b.error);
   book = b;
+  $("placePins").replaceChildren();
+  $("placePicker").hidden = true;
+  placesError = "";
+  void refreshBookPlaces();
   updateBookCover();
   syncBookCovers();
   book.chapters = book.chapters || [];
@@ -285,19 +373,18 @@ async function loadBook(id, startAt = "last") {
      nothing else here would notice the last book stopping. */
   wantPlaying = false;
   syncPlayButton();
+  bookAudio?.clear();
   const src = SpineLocal.audioUrl(id);
-  if (src) {
+  if (b.tracks?.length > 1 && SpineLocal.hasAudio(id)) {
+    bookAudio.load(b.tracks, i => SpineLocal.trackUrl(id, i));
+  } else if (src) {
     audio.src = src;
   } else {
     audio.removeAttribute("src");
     audio.load();               // drop whatever the last book left behind
   }
   audio.playbackRate = SPEEDS[speedIdx];
-  $("clockEnd").textContent = clock(b.duration);
-  $("seek").max = Math.max(1, Math.floor(b.duration));
-
   buildPages();
-  drawTicks();
   updateSubtitle();
 
   /* A number opens the book there — that is what a place row hands over.
@@ -307,6 +394,7 @@ async function loadBook(id, startAt = "last") {
     : startAt === "start" ? 0
     : startAt === "bookmark" && b.bookmark != null ? b.bookmark
     : (b.position || 0);
+  drawTicks(t);
   renderBook(t);
   if (compact) renderLyric(t, true);
   seekWhenReady(t);
@@ -367,7 +455,8 @@ function applyPendingStart() {
   browseT = t;
   // the bar is only driven by the playback loop, which is not running
   // while the book sits paused at the place it reopened to
-  $("seek").value = Math.floor(t); paintThumb();
+  updateTimeline(t);
+  setBar(t);
   playUi();
   /* A reload that interrupted playback carries on by itself — see
      audio.onerror. Done here rather than beside the src assignment so the
@@ -467,6 +556,11 @@ function buildLyricLines() {
 
 function buildPages() {
   segs = splitSegmentsAtChapters(book.segments, book.chapters);
+  if (!segs.length) {
+    pages = [];
+    buildLyricLines();
+    return;
+  }
   markHeadWords();
   let bounds = book.chapters.map(c => c.t);
   if (!bounds.length || bounds[0] > 0.5) bounds.unshift(0);
@@ -612,7 +706,16 @@ function renderBook(jumpTo) {
 
   const built = performance.now();
   const page = $("page");
+  if (book.directAudio && !segs.length) {
+    const chapters = book.chapters.map(({name, t}) =>
+      "<button type='button' class='audio-chapter' data-audio-time='" + Number(t) + "'><span>" +
+      esc(name) + "</span><span class='audio-chapter-time'>" + clock(t) + "</span></button>");
+    out.push("<div class='audio-chapters'>" + chapters.join("") + "</div>");
+  }
   page.innerHTML = out.join("");
+  for (const entry of page.querySelectorAll("[data-audio-time]")) {
+    entry.onclick = () => playFrom(Number(entry.dataset.audioTime));
+  }
   const painted = performance.now();
 
   pw = { s: [], e: [], el: [] };
@@ -1219,7 +1322,7 @@ function frame() {
     // playback would drag the thumb out from under your thumb.
     if (follow && !cpOpen) {
       browseT = t;
-      $("seek").value = Math.floor(t); paintThumb();
+      setBar(t);
     }
     if (compact) {
       // Only while following — renderLyric() recentres the view on every
@@ -1294,6 +1397,93 @@ audio.addEventListener("playing", recoverPlaybackFrame);
 
 /* ------------------------------------------------------------ timeline */
 
+const TIMELINE_SCOPE_KEY = "spine.timelineScope";
+let timelineScope = "book";
+try {
+  if (localStorage.getItem(TIMELINE_SCOPE_KEY) === "chapter") timelineScope = "chapter";
+} catch {}
+let timelineBook = null;
+let timelineRange = {start: 0, end: 0, chapter: false};
+
+function timelineRangeAt(t) {
+  const duration = Math.max(0, Number(book?.duration) || 0);
+  if (timelineScope !== "chapter" || !duration) return {start: 0, end: duration, chapter: false};
+  let start = 0, end = duration;
+  for (const entry of book.chapters) {
+    const mark = Number(entry.t);
+    if (!Number.isFinite(mark) || mark <= 0 || mark >= duration) continue;
+    if (mark <= t) start = Math.max(start, mark);
+    else end = Math.min(end, mark);
+  }
+  return {start, end, chapter: true};
+}
+
+function withinChapter(t, range) {
+  return t >= range.start &&
+    (t < range.end || (t === range.end && range.end === Number(book.duration)));
+}
+
+function inTimeline(t) {
+  return !timelineRange.chapter || withinChapter(t, timelineRange);
+}
+
+function refreshTimelineRange(t, recalculate = false) {
+  const previous = timelineRange;
+  if (!recalculate && timelineBook === book && (!previous.chapter || withinChapter(t, previous))) return false;
+  const next = timelineRangeAt(t);
+  if (timelineBook === book && previous.start === next.start &&
+      previous.end === next.end && previous.chapter === next.chapter) return false;
+  timelineBook = book;
+  timelineRange = next;
+  const seek = $("seek");
+  // The slider still reads and writes absolute book positions.
+  seek.min = next.start;
+  seek.max = next.chapter ? next.end : Math.max(1, Math.floor(next.end));
+  seek.step = next.chapter ? "any" : "1";
+  seek.setAttribute("aria-label", next.chapter ? "Browse the current chapter" : "Browse the book");
+  const timeline = $("timeline");
+  const endClock = timelineClock(next.end - next.start);
+  timeline.classList.toggle("chapter-timeline", next.chapter);
+  if (next.chapter) timeline.style.setProperty("--chapter-clock-width", `${endClock.length}ch`);
+  $("clockEnd").textContent = endClock;
+  setBar(browseT);
+  updateBookmarkUi();
+  updateTheirMark();
+  $("placePicker").hidden = true;
+  drawPlacePins();
+  return true;
+}
+
+function trackPct(t) {
+  const {start, end} = timelineRange;
+  return end > start ? Math.max(0, Math.min(100, (t - start) / (end - start) * 100)) : 0;
+}
+
+function timelineElapsed(t) {
+  return timelineRange.chapter
+    ? Math.max(0, Math.min(t, timelineRange.end) - timelineRange.start)
+    : t;
+}
+
+function timelineClock(elapsed) {
+  const time = clock(elapsed);
+  return timelineRange.chapter && timelineRange.end - timelineRange.start < 3600
+    ? time.slice(2).replace(/^0/, "")
+    : time;
+}
+
+function timelineChapterName(start) {
+  const chapters = book.chapters;
+  const index = chapters.findIndex(entry => Number(entry.t) === start);
+  if (index < 0) return chapters.length ? "Start" : "";
+  const name = chapters[index].name;
+  if (/^(start|end)$/i.test(name)) return name;
+  const namedNumber = /^chapter\s+(\d+)/i.exec(name);
+  const number = namedNumber?.[1] ?? chapters.slice(0, index + 1)
+    .filter(entry => !/^(start|end)$/i.test(entry.name)).length;
+  return `Chapter ${number}`;
+}
+
 const chapterAt = t => {
   let ci = 0;
   book.chapters.forEach((c, k) => { if (c.t <= t + 0.01) ci = k; });
@@ -1310,7 +1500,11 @@ const tickLabel = name => {
 let hiddenChapters = new Set();
 let hiddenNotes = new Set();
 
-function drawTicks() {
+function drawTicks(t = pendingStart ?? audio.currentTime) {
+  refreshTimelineRange(t, true);
+  const chapterName = $("timelineChapterName");
+  chapterName.textContent = timelineRange.chapter ? timelineChapterName(timelineRange.start) : "";
+  chapterName.hidden = !chapterName.textContent;
   const box = $("ticks");
 
   // Only the marks that actually get a tick, so the every-other-one
@@ -1318,18 +1512,18 @@ function drawTicks() {
   // "Start"/"End" and anything hidden would otherwise throw the alternation
   // out of step and put two labels side by side at the same height.
   const shown = book.chapters.filter(c =>
-    !/^(start|end)$/i.test(c.name) && !hiddenChapters.has(c.t));
+    !/^(start|end)$/i.test(c.name) && !hiddenChapters.has(c.t) && inTimeline(c.t));
 
   const chapterHtml = shown.map((c, i) => {
-    const pct = book.duration ? c.t / book.duration * 100 : 0;
+    const pct = trackPct(c.t);
     return `<div class="tick${i % 2 ? " alt" : ""}" style="left:${pct}%" data-pct="${pct}" data-seek="${c.t}">
-              <span class="tick-n">${tickLabel(c.name)}</span></div>
+              ${timelineRange.chapter ? "" : `<span class="tick-n">${tickLabel(c.name)}</span>`}</div>
             <div class="tick-label" data-pct="${pct}">${esc(c.name)}</div>`;
   }).join("");
 
   const noteHtml = book.notes.map((n, k) => {
-    if (hiddenNotes.has(n.s)) return "";
-    const pct = book.duration ? n.s / book.duration * 100 : 0;
+    if (hiddenNotes.has(n.s) || !inTimeline(n.s)) return "";
+    const pct = trackPct(n.s);
     return `<div class="tick note" style="left:${pct}%" data-pct="${pct}" data-seek="${n.s}" data-note-k="${k}"></div>
             <div class="tick-label" data-pct="${pct}">${esc(n.text)}</div>`;
   }).join("");
@@ -1338,6 +1532,7 @@ function drawTicks() {
   fitTickLabels();
   snapTicks();
   fitTickLabelsSoon();
+  paintActiveChapter(t);
   /* Clicking a mark takes the page to it. Browse, not seek: the timeline is
      the instrument for looking around, and jumping to a chapter to see what
      is in it should not cost you the place you were listening from. Tap a
@@ -1524,13 +1719,18 @@ function fitTickLabelsSoon() {
 
 let mediaChapter = -1;
 
-function updateTimeline(t) {
-  const ci = chapterAt(t);
-  const cur = book.chapters[ci];
+function paintActiveChapter(t) {
+  const start = timelineRange.chapter ? timelineRange.start : book.chapters[chapterAt(t)]?.t;
   document.querySelectorAll(".tick:not(.note)").forEach(el =>
-    el.classList.toggle("on", !!cur && Math.abs(parseFloat(el.dataset.seek) - cur.t) < 0.01));
+    el.classList.toggle("on", start != null && Number(el.dataset.seek) === Number(start)));
+}
+
+function updateTimeline(t) {
+  if (refreshTimelineRange(t)) drawTicks(t);
+  else paintActiveChapter(t);
   // the lock screen shows the chapter, so it has to follow along — but only
   // on an actual change, not sixty times a second
+  const ci = chapterAt(audio.currentTime);
   if (ci !== mediaChapter) {
     mediaChapter = ci;
     pushMediaState();
@@ -1769,7 +1969,7 @@ function playFrom(t) {
 function browseTo(t, behavior) {
   if (!book) return;
   browseT = clampT(t);
-  $("seek").value = Math.floor(browseT); paintThumb();
+  setBar(browseT);
   scrollToTime(browseT, behavior || "instant");
 }
 
@@ -1781,10 +1981,10 @@ function stopFollowing() {
 }
 
 /** The readouts tied to the playhead rather than to where you are looking. */
-function playUi() {
+function playUi(t = pendingStart ?? audio.currentTime) {
   if (!book) return;
-  if (!editingClock) $("clockNow").textContent = clock(audio.currentTime);
-  positionPlayMark();
+  if (!editingClock) $("clockNow").textContent = timelineClock(timelineElapsed(t));
+  positionPlayMark(t);
 }
 
 /* The squircle is ours to draw now, so it has to be told where to sit.
@@ -1804,13 +2004,19 @@ function paintThumb() {
   th.style.left = `${pct}%`;
 }
 
+function setBar(t) {
+  const el = $("seek"), v = String(timelineRange.chapter ? t : Math.floor(t));
+  if (el.value !== v) el.value = v;
+  paintThumb();
+}
+
 /* The play mark moves every frame while playing, so it is worth not
    writing a style for sub-pixel changes nobody can see. */
 let lastMarkPct = -1;
-function positionPlayMark() {
+function positionPlayMark(t) {
   const el = $("playMark");
   if (!el || !book || !book.duration) return;
-  const pct = audio.currentTime / book.duration * 100;
+  const pct = trackPct(t);
   if (Math.abs(pct - lastMarkPct) < 0.02) return;
   lastMarkPct = pct;
   el.style.left = `${pct}%`;
@@ -1921,7 +2127,9 @@ function commitClock(cancel) {
   if (cancel) return playUi();
   const parts = el.textContent.trim().split(":").map(x => parseInt(x, 10));
   if (parts.length && parts.length <= 3 && parts.every(n => Number.isFinite(n))) {
-    playFrom(parts.reduce((total, n) => total * 60 + n, 0));
+    const elapsed = parts.reduce((total, n) => total * 60 + n, 0);
+    const {start, end, chapter} = timelineRange;
+    playFrom(chapter ? start + Math.max(0, Math.min(elapsed, end - start)) : elapsed);
   } else {
     toast("Use h:mm:ss");
     playUi();
@@ -2033,6 +2241,7 @@ audio.addEventListener("loadeddata", () => { audioRetry = 0; });
 audio.onerror = () => {
   if (!book || !SpineLocal.hasAudio(book.id)) return;  // the missing-audio path speaks
   const again = mode => {
+    if (bookAudio?.split) return false;
     const src = SpineLocal.audioUrl(book.id, mode);
     if (!src) return false;              // never "" — see loadBook
     audioRetry++;
@@ -2093,7 +2302,7 @@ $("seek").oninput = e => {
      otherwise the few pixels a still finger wanders are worth twenty
      minutes of book, and the page lurches away right before the reel
      opens. Once the hold is cancelled or armed, this stops applying. */
-  if (cpPending || cpOpen) { e.target.value = Math.floor(browseT); return; }
+  if (cpPending || cpOpen) { setBar(browseT); return; }
 
   const t = +e.target.value;
   stopFollowing();
@@ -2112,7 +2321,7 @@ $("seek").onchange = () => { scrubChapter = -1; };
 let speedApply = null;
 $("speed").onclick = () => {
   speedIdx = (speedIdx + 1) % SPEEDS.length;
-  $("speed").textContent = `${SPEEDS[speedIdx]}X`;
+  $("speedValue").textContent = `${SPEEDS[speedIdx]}×`;
   clearTimeout(speedApply);
   speedApply = setTimeout(() => { audio.playbackRate = SPEEDS[speedIdx]; }, 180);
 };
@@ -2165,7 +2374,7 @@ function setSleep(i) {
     sleepUntil = audio.currentTime + opt.mins * 60;
   }
   $("sleep").classList.toggle("on", !!sleepUntil);
-  $("sleep").textContent = sleepLabel();
+  $("sleepValue").textContent = sleepLabel();
   pushSleepDeadline();
   if (!sleepUntil) return;
   // Say which it actually is. Falling back to the end of the book without
@@ -2210,7 +2419,7 @@ function checkSleep() {
   const left = sleepUntil - audio.currentTime;
   if (left > 0) {
     const want = sleepLabel();
-    if ($("sleep").textContent !== want) $("sleep").textContent = want;
+    if ($("sleepValue").textContent !== want) $("sleepValue").textContent = want;
     audio.volume = left < 8 ? Math.max(0.05, left / 8) : 1;
     return;
   }
@@ -2219,7 +2428,7 @@ function checkSleep() {
   sleepUntil = null;
   sleepIdx = 0;
   $("sleep").classList.remove("on");
-  $("sleep").textContent = SLEEP_OPTIONS[0].label;
+  $("sleepValue").textContent = SLEEP_OPTIONS[0].label;
   pushSleepDeadline();          // cancel the native backstop too
   toast("Sleep timer finished.");
 }
@@ -2227,44 +2436,6 @@ function checkSleep() {
 
 // no window to resize on a phone — this is a plain layout toggle, unlike
 // the desktop's pop-out (which also asks pywebview to shrink the window)
-$("btnPop").onclick = $("btnPopExit").onclick = () => {
-  /* Collapsing the page scrolls it, and nobody scrolled it.
-     .app.compact .reader is height:0, so switching views clamps its
-     scrollTop and the browser fires a scroll event — one going in, one
-     coming back out (measured: 1 each way, position preserved across both).
-     That scroll lands a frame after the button press, so the press is still
-     inside USER_SCROLL_GRACE and the reader's listener read it as somebody
-     deciding to read ahead: stopFollowing() ran immediately after the
-     snapToPlayhead() below, switching following straight back off and
-     raising the pill over a book that had just been asked to follow.
-     Reported as the reading view not keeping up with the voice.
-     autoScrollUntil is the existing way to say "this one was us". */
-  autoScrollUntil = performance.now() + 900;
-  compact = !compact;
-  $("app").classList.toggle("compact", compact);
-  $("transport").classList.remove("expanded");   // the reading view opens clean
-  $("btnPop").title = compact ? "Back to the full page" : "Reading view";
-  /* Both directions snap to the playhead, on the owner's explicit call —
-     this used to carry whatever you had browsed ahead to across the switch.
-
-     It also fixes a real bug rather than only changing a preference: going
-     the other way, back to the page, used to do nothing at all here. While
-     paused the highlight loop is not running, so the reader kept whichever
-     word was lit when you left it, and the lit word and the playhead
-     disagreed until something else happened to repaint. That is the
-     "sometimes it doesn't update" — it was every time you left the reading
-     view paused, and never when playing. */
-  snapToPlayhead("instant");
-  positionScrollRail();
-  /* The timeline is display:none in the reading view, so any fit attempted
-     while it was open refused (see fitTickLabels) and the labels are still
-     laid out for whatever width applied before. Coming back is the first
-     moment the track has a width again — without this, every chapter number
-     reappeared on a track with room for none, which is what "all the
-     chapters show up at the bottom" was. */
-  if (!compact) fitTickLabelsSoon();
-};
-
 $("page").onclick = e => {
   const w = e.target.closest(".w");
   if (!w) return;
@@ -2332,7 +2503,7 @@ function syncBarToView() {
     const t = timeAtViewTop();
     if (t === null) return;
     browseT = clampT(t);
-    $("seek").value = Math.floor(browseT); paintThumb();   // never scrollToTime here: that would
+    setBar(browseT);   // never scrollToTime here: that would
          // scroll the page we are reading the position from
   }, 50);
 }
@@ -2422,7 +2593,7 @@ function snapToPlayhead(behavior) {
   lastWordTop = -1;
   showJump(false);
   browseT = audio.currentTime;
-  $("seek").value = Math.floor(browseT); paintThumb();
+  setBar(browseT);
   if (compact) { renderLyric(audio.currentTime, true); return; }
   /* Realize the target paragraph before measuring it. The return pill is a
      jump, not a tour of the intervening paragraphs. Fullscreen's taller
@@ -2531,35 +2702,115 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("pageshow", () => setTimeout(snapOnReturn, 60));
 
 
-/* ------------------------------------------------- transport swipe tray */
+function selectDock(view) {
+  const dock = $("transport");
+  dock.dataset.view = view;
+  const next = adjacentDockCard(dock, 1);
+  const button = $("dockNext");
+  button.title = button.ariaLabel = "Show " + next.getAttribute("aria-label").toLowerCase();
+  $("volPop").hidden = true;
+  $("volWrap").classList.remove("open");
+  $("btnVol").setAttribute("aria-expanded", "false");
+  $("placePicker").hidden = true;
+  if (view === "timeline") { fitTickLabelsSoon(); drawPlacePins(); }
+  positionJump();
+}
 
-/* On a phone the transport shows only the five arrows; the rest of the
-   controls sit behind a swipe up (or a tap on the handle). */
-(() => {
-  const tp = $("transport"), grab = $("grab");
-  let startY = null;
-  const setOpen = on => { tp.classList.toggle("expanded", on); positionJump(); };
+function drawPlacePins() {
+  const lane = $("placePins"), width = lane.clientWidth;
+  if (!width || !book?.duration) return;
+  const places = (syncInfo.places || []).filter(p => p.bid === book.id && inTimeline(p.pos)).sort((a,b) => a.pos-b.pos);
+  const groups = [];
+  for (const place of places) {
+    const x = trackPct(place.pos) / 100 * width;
+    const last = groups.at(-1);
+    if (last && x - last.x < 44) last.places.push(place);
+    else groups.push({x, places:[place]});
+  }
+  lane.replaceChildren();
+  const picker = $("placePicker");
+  for (const [i, group] of groups.entries()) {
+    const positions = group.places.map(place => trackPct(place.pos) / 100 * width);
+    const last = positions[positions.length - 1];
+    const previous = groups[i - 1]?.places.at(-1);
+    const left = Math.max(group.x - 20, previous ? (trackPct(previous.pos) / 100 * width + group.x) / 2 : 0);
+    const right = Math.min(last + 20, groups[i + 1] ? (last + groups[i + 1].x) / 2 : width);
+    const pin = document.createElement("button");
+    pin.className = "place-pin";
+    pin.style.left = left + "px";
+    pin.style.width = Math.max(1, right - left) + "px";
+    group.places.forEach((place, index) => {
+      const line = document.createElement("i");
+      line.className = place.mine ? "local" : "remote";
+      line.style.left = (positions[index] - left) + "px";
+      pin.append(line);
+    });
+    pin.title = group.places.map(p => p.by + " · " + clock(p.pos)).join("\n");
+    pin.setAttribute("aria-label", pin.title);
+    pin.onclick = () => {
+      picker.replaceChildren();
+      for (const p of group.places) {
+        const go = document.createElement("button");
+        go.textContent = p.by + " · " + clock(p.pos) + " · " + syncAgo(p.at) + " →";
+        go.setAttribute("aria-label", "Go to " + go.textContent);
+        go.onclick = () => { picker.hidden = true; playFrom(p.pos); };
+        picker.append(go);
+      }
+      picker.hidden = false;
+      picker.firstChild.focus();
+    };
+    lane.append(pin);
+  }
+}
 
-  grab.addEventListener("click", () => setOpen(!tp.classList.contains("expanded")));
+function adjacentDockCard(dock, direction) {
+  const cards = [...dock.querySelectorAll("[data-card]")];
+  const index = cards.findIndex(card => card.dataset.card === dock.dataset.view);
+  return cards[(index + direction + cards.length) % cards.length];
+}
 
-  /* The whole bar is the gesture target, not just the handle — the handle is
-     a 16px strip and aiming a thumb at it while walking is not realistic.
-     The one exception is the scrub track: a swipe that starts on the slider
-     has to stay a scrub, or opening the tray would drag the playhead across
-     the book. .grab also carries an invisible taller hit area in CSS, so the
-     strip above the handle counts without the handle itself getting bigger. */
-  tp.addEventListener("touchstart", e => {
-    if (e.target.closest("#seek")) { startY = null; return; }
-    startY = e.touches[0].clientY;
-  }, { passive: true });
-  tp.addEventListener("touchend", e => {
-    if (startY === null) return;
-    const dy = e.changedTouches[0].clientY - startY;
-    startY = null;
-    if (dy < -24) setOpen(true);
-    else if (dy > 24) setOpen(false);
-  }, { passive: true });
-})();
+function wirePlayerDock() {
+  const dock = $("transport");
+  const advance = direction => selectDock(adjacentDockCard(dock, direction).dataset.card);
+  $("dockNext").onclick = () => advance(1);
+  let origin = null;
+  let suppressTap = false;
+  dock.addEventListener("touchstart", e => {
+    suppressTap = false;
+    origin = e.touches.length === 1 && !e.target.closest("#track,#volPop,input,#placePicker,[contenteditable=true]")
+      ? e.touches[0] : null;
+  }, {passive:true});
+  dock.addEventListener("touchend", e => {
+    if (!origin) return;
+    const dx = e.changedTouches[0].clientX - origin.clientX;
+    const dy = e.changedTouches[0].clientY - origin.clientY;
+    origin = null;
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      suppressTap = true;
+      advance(dx < 0 ? 1 : -1);
+    }
+  }, {passive:true});
+  dock.addEventListener("click", e => {
+    if (suppressTap && e.detail) {
+      suppressTap = false;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+  dock.addEventListener("touchcancel", () => { origin = null; });
+  new ResizeObserver(drawPlacePins).observe($("placePins"));
+  document.addEventListener("click", e => {
+    if (!e.target.closest("#placePicker,#placePins")) $("placePicker").hidden = true;
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && !$("placePicker").hidden) {
+      $("placePicker").hidden = true;
+      $("dockNext").focus();
+    }
+  });
+}
+wirePlayerDock();
+
 
 /* ------------------------------------------------------------ position */
 
@@ -2664,8 +2915,8 @@ function updateBookmarkUi() {
     ? `Bookmarked at ${clock(at)} — hold to go there, tap to move it here`
     : "Save a bookmark to resume from later";
   if (!mark) return;
-  mark.hidden = at === null;
-  if (at !== null && book.duration) mark.style.left = `${at / book.duration * 100}%`;
+  mark.hidden = at === null || !inTimeline(at);
+  if (!mark.hidden && book.duration) mark.style.left = `${trackPct(at)}%`;
 }
 
 $("btnBookmark").addEventListener("pointerdown", () => {
@@ -3025,7 +3276,10 @@ const LIB_ORDER = "spine.bookOrder";
 const libSort = () => localStorage.getItem(LIB_SORT) || "recent";
 const setLibSort = m => localStorage.setItem(LIB_SORT, m);
 const libOrder = () => {
-  try { return JSON.parse(localStorage.getItem(LIB_ORDER) || "[]"); } catch (e) { return []; }
+  try {
+    const ids = JSON.parse(localStorage.getItem(LIB_ORDER) || "[]");
+    return Array.isArray(ids) ? ids.filter(id => typeof id === "string") : [];
+  } catch (e) { return []; }
 };
 const setLibOrder = ids => localStorage.setItem(LIB_ORDER, JSON.stringify(ids));
 
@@ -3039,18 +3293,8 @@ function sortLibrary(items) {
       b.title || "", undefined, { numeric: true, sensitivity: "base" }));
   if (mode === "manual") {
     const at = new Map(libOrder().map((id, i) => [id, i]));
-    /* A book you have never placed sorts above the ones you have, keeping its
-       recently-played position among the other unplaced ones — a freshly
-       imported book landing at the bottom of a long shelf is a book you will
-       not find. Array.sort is stable, so returning 0 preserves that. */
-    return [...items].sort((a, b) => {
-      const ai = at.has(a.id) ? at.get(a.id) : -1;
-      const bi = at.has(b.id) ? at.get(b.id) : -1;
-      if (ai === bi) return 0;
-      if (ai === -1) return -1;
-      if (bi === -1) return 1;
-      return ai - bi;
-    });
+    return [...items].sort((a, b) =>
+      (at.get(a.id) ?? at.size) - (at.get(b.id) ?? at.size));
   }
   return items;
 }
@@ -3128,6 +3372,25 @@ function libRowHtml(b) {
       </div>`;
 }
 
+function shelfGroups(items) {
+  const groups = [];
+  const bySeries = new Map();
+  for (const b of items) {
+    if (!b.series) { groups.push({ solo: b }); continue; }
+    let g = bySeries.get(b.series);
+    if (!g) { g = { series: b.series, books: [] }; bySeries.set(b.series, g); groups.push(g); }
+    g.books.push(b);
+  }
+  return groups;
+}
+
+function rememberUnplacedBooks() {
+  const saved = libOrder();
+  const known = new Set(saved);
+  const added = libraryItems.filter(b => !known.has(b.id)).map(b => b.id);
+  if (added.length) setLibOrder([...saved, ...added]);
+}
+
 function renderLibrary() {
   cancelLibraryClick();
   // A re-render replaces the very row a finger is holding. Let go of it first.
@@ -3138,7 +3401,8 @@ function renderLibrary() {
   /* Sorted before grouping, deliberately: the groups are built by walking
      this list in order, so a series ends up sitting wherever its first book
      landed and the whole thing follows from one sort. */
-  const items = sortLibrary(libraryItems.filter(match));
+  if (libSort() === "manual") rememberUnplacedBooks();
+  const items = sortLibrary(libraryItems).filter(match);
 
   if (!libraryItems.length) {
     $("libList").innerHTML = `<p class="hint">Nothing here yet. Use the Import button (top right) to bring in a Phone bundle exported from Spine on your computer.</p>`;
@@ -3149,17 +3413,7 @@ function renderLibrary() {
     return;
   }
 
-  /* Grouped in the library's own recently-played order: a series sits where
-     its most recent book would have sat, so whatever you were last listening
-     to stays near the top whether or not it belongs to a series. */
-  const groups = [];
-  const bySeries = new Map();
-  for (const b of items) {
-    if (!b.series) { groups.push({ solo: b }); continue; }
-    let g = bySeries.get(b.series);
-    if (!g) { g = { series: b.series, books: [] }; bySeries.set(b.series, g); groups.push(g); }
-    g.books.push(b);
-  }
+  const groups = shelfGroups(items);
 
   const shut = shutSeries();
   // A search should show what it found rather than make you open folders.
@@ -3224,7 +3478,8 @@ const clearDropMarks = () => {
    — and so a drag while a search is filtering the list does not throw away
    the position of everything the filter is hiding. */
 function moveBook(id, targetId, after) {
-  const ids = sortLibrary(libraryItems).map(b => b.id).filter(x => x !== id);
+  const visibleOrder = shelfGroups(sortLibrary(libraryItems)).flatMap(g => g.books || [g.solo]);
+  const ids = visibleOrder.map(b => b.id).filter(x => x !== id);
   let at = targetId ? ids.indexOf(targetId) : -1;
   if (at < 0) at = ids.length; else if (after) at += 1;
   ids.splice(at, 0, id);
@@ -3235,19 +3490,30 @@ function moveBook(id, targetId, after) {
    was dropped into one. Switches the sort to by-hand, because a shelf that
    silently re-sorted itself out from under a drag would make the drag look
    broken. */
-async function dropBook(id, { targetId = null, after = false, series } = {}) {
-  const wasSorted = libSort();
-  moveBook(id, targetId, after);
-  setLibSort("manual");
-  const item = libraryItems.find(b => b.id === id);
-  if (series !== undefined && item && item.series !== series) {
-    const r = await api(`/api/series/${id}`, { series });
-    item.series = r.series;
-  }
-  const sel = $("libSort");
-  if (sel) sel.value = "manual";
-  renderLibrary();
-  if (wasSorted !== "manual") toast("Sorted by your order now.");
+let shelfWrites = Promise.resolve();
+function dropBook(id, { targetId = null, after = false, series } = {}) {
+  shelfWrites = shelfWrites.then(async () => {
+    const item = libraryItems.find(b => b.id === id);
+    if (!item || targetId === id) return;
+    const wasSorted = libSort();
+    if (series !== undefined && (item.series || "") !== series) {
+      const result = await api("/api/series/" + id, { series });
+      if (typeof result?.series !== "string") throw new Error(result?.error || "Could not save the series.");
+    }
+    // Compute the insertion from the shelf as it looked before changing membership.
+    moveBook(id, targetId, after);
+    if (series !== undefined) {
+      const current = libraryItems.find(b => b.id === id);
+      if (current) current.series = series;
+    }
+    setLibSort("manual");
+    if ($("libList")) {
+      $("libSort").value = "manual";
+      renderLibrary();
+    }
+    if (wasSorted !== "manual") toast("Sorted by your order now.");
+  }).catch(error => toast(error.message || "Could not save the shelf order."));
+  return shelfWrites;
 }
 
 /* --- the mouse path: HTML5 drag-and-drop, for a laptop with a pointer --- */
@@ -3280,9 +3546,10 @@ function wireLibraryDrag() {
       row.classList.add(below ? "drop-below" : "drop-above");
     };
     row.ondrop = e => {
-      if (!dragBookId || row.dataset.open === dragBookId) return;
+      if (!dragBookId) return;
       e.preventDefault();
-      e.stopPropagation();          // or the list-level drop fires too
+      e.stopPropagation();
+      if (row.dataset.open === dragBookId) return;
       const r = row.getBoundingClientRect();
       const below = e.clientY > r.top + r.height / 2;
       const id = dragBookId;
@@ -3291,7 +3558,7 @@ function wireLibraryDrag() {
       const inSeries = row.closest(".series-books");
       dropBook(id, {
         targetId: row.dataset.open, after: below,
-        series: inSeries ? inSeries.dataset.sname : undefined,
+        series: inSeries ? inSeries.dataset.sname : "",
       });
     };
   });
@@ -3311,7 +3578,7 @@ function wireLibraryDrag() {
       const id = dragBookId;
       dragBookId = null;
       const name = head.dataset.toggle;
-      const first = libraryItems.find(b => b.series === name && b.id !== id);
+      const first = sortLibrary(libraryItems).find(b => b.series === name);
       dropBook(id, { targetId: first ? first.id : null, after: false, series: name });
     };
   });
@@ -3323,7 +3590,7 @@ function wireLibraryDrag() {
     e.preventDefault();
     const id = dragBookId;
     dragBookId = null;
-    dropBook(id, { targetId: null });
+    dropBook(id, { targetId: null, series: "" });
   };
 }
 
@@ -3386,7 +3653,7 @@ function rdAim() {
       const below = rdY > r.top + r.height / 2;
       row.classList.add(below ? "drop-below" : "drop-above");
       const grp = row.closest(".series-books");
-      rdTarget = { id: row.dataset.open, after: below, series: grp ? grp.dataset.sname : undefined };
+      rdTarget = { id: row.dataset.open, after: below, series: grp ? grp.dataset.sname : "" };
       key = row.dataset.open + (below ? "|b" : "|a");
     }
   }
@@ -3458,7 +3725,7 @@ function rdDrop() {
   rdReset();
   if (!t || !id) return;            // released over nothing: nothing moves
   if (t.head !== undefined) {
-    const first = libraryItems.find(b => b.series === t.head && b.id !== id);
+    const first = sortLibrary(libraryItems).find(b => b.series === t.head);
     return dropBook(id, { targetId: first ? first.id : null, after: false, series: t.head });
   }
   dropBook(id, { targetId: t.id, after: t.after, series: t.series });
@@ -3764,6 +4031,7 @@ function wireLibrary() {
         book = null;
         updateBookCover();
         audio.pause();
+        bookAudio?.clear();
         audio.removeAttribute("src");
         audio.load();
         $("page").innerHTML = "";
@@ -3825,7 +4093,12 @@ $("btnLibrary").onclick = async () => {
   find.oninput = () => { libraryQuery = find.value; renderLibrary(); };
   const sort = $("libSort");
   sort.value = libSort();
-  sort.onchange = () => { setLibSort(sort.value); renderLibrary(); };
+  sort.onchange = () => {
+    if (sort.value === "manual" && !libOrder().length)
+      setLibOrder(sortLibrary(libraryItems).map(b => b.id));
+    setLibSort(sort.value);
+    renderLibrary();
+  };
   renderLibrary();
 
   /* Which build this is, and where it lives. A dev copy and an installed one
@@ -3947,7 +4220,7 @@ document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "f") {
     e.preventDefault(); $("find").focus(); return;
   }
-  if (typing || !book) return;
+  if (typing || !book || e.target.closest("#dockNext,#placePicker,.place-pins")) return;
 
   if (e.key === " ") { e.preventDefault(); $("playPause").click(); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); $("back30").click(); }
@@ -4134,6 +4407,61 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
  * app.py for why that was the point.
  */
 let syncInfo = { };
+let placesRequest = null;
+let placesError = "";
+let statusRevision = 0;
+function updateSyncIndicator() {
+  const busy = !!placesRequest || syncBusy;
+  const wrap = $("syncWrap");
+  if (!wrap || !syncInfo.code) return;
+  wrap.className = "sync " + (busy ? "busy" : syncInfo.lost ? "lost" : placesError || syncInfo.dirty ? "dirty" : "ok");
+  $("syncLabel").textContent = busy ? "Updating…" : syncInfo.lost ? "Code lost" :
+    placesError ? "Retry sync" : syncInfo.dirty ? "Unsynced" : "Synced";
+  const when = $("syncPop")?.querySelector(".sync-when");
+  if (when) when.innerHTML = syncWhenLine(syncInfo);
+  const arrow = $("syncRefresh");
+  if (arrow) {
+    arrow.classList.toggle("spinning", busy);
+    arrow.disabled = busy;
+    arrow.setAttribute("aria-busy", String(busy));
+    arrow.title = placesError || "Get the latest from your other devices";
+  }
+}
+async function refreshBookPlaces() {
+  const current = book?.id;
+  $("placePicker").hidden = true;
+  if (!syncInfo.code) await refreshSync();
+  if (!syncInfo.code || syncInfo.lost || book?.id !== current) return;
+  const pairing = syncInfo.code;
+  if (placesRequest?.book === current && placesRequest?.pairing === pairing) return;
+  const request = {book:current, pairing};
+  placesRequest = request;
+  placesError = "";
+  updateSyncIndicator();
+  try {
+    const got = await syncApi("/api/sync/peek", {});
+    if (placesRequest !== request || book?.id !== current || syncInfo.code !== pairing) return;
+    if (!got || got.error || got.lost) {
+      if (got?.lost) syncInfo.lost = true;
+      throw new Error(got?.error || "Could not refresh saved places.");
+    }
+    statusRevision++;
+    syncInfo.places = got.places || [];
+    syncInfo.others = got.others || {};
+    syncInfo.shared = got.shared ?? syncInfo.shared;
+    noteTheirPlace(syncInfo.others);
+    paintSync();
+  } catch (error) {
+    if (placesRequest === request && book?.id === current && syncInfo.code === pairing)
+      placesError = "Could not update places. Tap to retry.";
+  } finally {
+    if (placesRequest === request) {
+      placesRequest = null;
+      updateSyncIndicator();
+    }
+  }
+}
+
 
 function syncWhen(t) {
   if (!t) return "never";
@@ -4154,7 +4482,10 @@ async function refreshSync() {
      button that errors. Android's LocalServer does not serve these routes
      yet; the moment it does, the dot appears with no other change. */
   try {
-    syncInfo = await syncApi("/api/sync");
+    const revision = statusRevision;
+    const info = await syncApi("/api/sync");
+    if (revision !== statusRevision) return;
+    syncInfo = info;
     if (!syncInfo || syncInfo.error) throw new Error("no sync here");
   } catch (e) { wrap.hidden = true; return; }
   wrap.hidden = false;
@@ -4163,6 +4494,8 @@ async function refreshSync() {
   wrap.className = "sync" + (state ? " " + state : "");
   $("syncLabel").textContent = !syncInfo.code ? "Sync"
     : syncInfo.lost ? "Code lost" : syncInfo.dirty ? "Unsynced" : "Synced";
+  drawPlacePins();
+  updateSyncIndicator();
 }
 
 /* The two lines that change while the panel is open. Kept apart from the
@@ -4217,9 +4550,9 @@ function updateTheirMark() {
   const m = $("theirMark");
   if (!m) return;
   const dur = book && book.duration;
-  const show = theirsAt != null && !!dur;
+  const show = theirsAt != null && !!dur && inTimeline(theirsAt);
   m.hidden = !show;
-  if (show) m.style.left = `${Math.max(0, Math.min(100, theirsAt / dur * 100))}%`;
+  if (show) m.style.left = `${trackPct(theirsAt)}%`;
 }
 
 function markTheirs() {
@@ -4234,7 +4567,8 @@ function markTheirs() {
 }
 
 function syncWhenLine(s) {
-  if (s.busy) return "Syncing…";
+  if (s.busy || placesRequest || syncBusy) return "Updating places…";
+  if (placesError) return placesError;
   if (s.lost) return "The record is gone from the service.";
   return `Last synced ${esc(syncWhen(s.last))}${s.lastBy ? " by " + esc(s.lastBy) : ""}.`;
 }
@@ -4294,7 +4628,7 @@ function placesHtml(s) {
   const rows = (book ? all.filter(p => p.bid === book.id) : all).slice(0, PLACE_ROWS);
   const head = `<div class="places-head">
       <span>${book ? "Places in this book" : "Recent places"}</span>
-      <button class="place-refresh" id="syncRefresh"
+      <button class="place-refresh${placesRequest || syncBusy ? " spinning" : ""}" id="syncRefresh" ${placesRequest || syncBusy ? "disabled" : ""}
               title="Get the latest from your other devices">${REFRESH_ICON}</button>
     </div>`;
   /* The header stays even with nothing under it, because the refresh lives in
@@ -4352,6 +4686,8 @@ const syncShape = s =>
 let syncDrawn = "";
 
 function paintSync() {
+  drawPlacePins();
+  updateSyncIndicator();
   const pop = $("syncPop");
   if (!pop || pop.hidden) return;
   if (syncShape(syncInfo) !== syncDrawn) return openSyncPop();
@@ -4361,6 +4697,7 @@ function paintSync() {
   if (c) c.textContent = syncCountLine(syncInfo);
   const pl = pop.querySelector(".places-block");
   if (pl) pl.outerHTML = placesHtml(syncInfo) || "";
+  updateSyncIndicator();
 }
 
 function syncPopHtml() {
@@ -4523,19 +4860,7 @@ function openSyncPop() {
          listener of its own because #syncPop outlives its innerHTML — a
          second handler added per open is the stacking bug again. */
       const ref = e.target.closest("#syncRefresh");
-      if (ref) {
-        ref.classList.add("spinning");
-        const got = await syncApi("/api/sync/peek", {});
-        ref.classList.remove("spinning");
-        if (!got || got.error)
-          return toast((got && got.error) || "Could not reach the sync service.");
-        if (got.lost) { await refreshSync(); return openSyncPop(); }
-        syncInfo.places = got.places || [];
-        syncInfo.others = got.others || {};
-        if (got.shared !== undefined) syncInfo.shared = got.shared;
-        noteTheirPlace(syncInfo.others);
-        return paintSync();
-      }
+      if (ref) { await refreshBookPlaces(); return; }
       const row = e.target.closest(".place");
       if (!row || row.disabled) return;
       const bid = row.dataset.bid, pos = Number(row.dataset.pos) || 0;
@@ -4629,7 +4954,7 @@ async function runSync() {
     await positionSaveQueue;
     try { r = await syncApi("/api/sync/now", {}); }
     catch (e) { r = { error: "Could not sync." }; }
-    syncInfo.busy = false;
+    placesError = r && !r.error ? "" : "Could not sync. Tap to retry.";
     await refreshSync();
     paintSync();
     if (!r || r.error) return toast((r && r.error) || "Could not sync.");
@@ -4656,6 +4981,7 @@ async function runSync() {
   } finally {
     syncBusy = false;
     syncInfo.busy = false;
+    paintSync();
     if (quietSync.pending) quietSync();
   }
 }
@@ -4737,10 +5063,7 @@ $("syncDot").onclick = e => {
   e.stopPropagation();
   if (!$("syncPop").hidden) return closeSyncPop();
   openSyncPop();                     // instant, from what the dot already knows
-  refreshSync().then(() => {
-    if ($("syncPop").hidden) return;
-    paintSync();                     // the fresh reading, without a rebuild
-  });
+  void refreshBookPlaces();
 };
 // anywhere else dismisses it, which is the whole of its dismiss behaviour
 document.addEventListener("click", e => {
@@ -4765,9 +5088,11 @@ async function quietSync() {
       paintSync();
       try {
         const saved = await positionSaveQueue;
-        if (!saved || !saved.error) await syncApi("/api/sync/now", {});
-      } catch (e) { /* offline: leave the local position for the next sync */ }
-      syncInfo.busy = false;
+        if (!saved || !saved.error) {
+          const result = await syncApi("/api/sync/now", {});
+          placesError = result && !result.error ? "" : "Could not sync. Tap to retry.";
+        }
+      } catch (e) { placesError = "Could not sync. Tap to retry."; }
       await refreshSync();
       paintSync();
     } while (quietSync.pending && syncInfo.code && !syncInfo.lost);
@@ -4775,6 +5100,7 @@ async function quietSync() {
     quietSync.pending = false;
     syncInfo.busy = false;
     syncBusy = false;
+    paintSync();
   }
 }
 
@@ -4839,7 +5165,7 @@ function lsPlaces(mirror, slots, me) {
                   mine: (p.by || "") === me });
   }
   rows.sort((a, c) => c.at - a.at);
-  return rows.slice(0, 30);
+  return rows;
 }
 
 // The Worker hands out 26 Crockford base32 characters already, so a code is
@@ -5143,6 +5469,24 @@ function applyTheme(t, tellBackend) {
     getComputedStyle(document.documentElement).getPropertyValue("--field-2").trim());
   THEME_TELL(t, tellBackend);
 }
+
+$("btnSettings").onclick = () => {
+  if (!openDrawer("Settings")) return;
+  $("drawerBody").innerHTML = '<label class="settings-field" for="timelineScope">' +
+    '<span>Timeline</span><select id="timelineScope">' +
+    '<option value="book">Full book</option><option value="chapter">Current chapter</option>' +
+    '</select></label>';
+  const select = $("timelineScope");
+  select.value = timelineScope;
+  select.onchange = () => {
+    timelineScope = select.value;
+    try { localStorage.setItem(TIMELINE_SCOPE_KEY, timelineScope); } catch {}
+    if (!book) return;
+    const t = pendingStart ?? audio.currentTime;
+    drawTicks(t);
+    playUi(t);
+  };
+};
 
 $("btnTheme").onclick = () => {
   const next = currentTheme() === "light" ? "dark" : "light";

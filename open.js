@@ -15,20 +15,25 @@
    * should reopen to the page you were on, so the id is remembered here. */
   let wantAudioFor = null;
 
-  async function take(file) {
-    if (!file) return;
-    const big = file.size > 1.5e9;
+  let importing = false;
+  async function take(files) {
+    if (!files.length || importing) return;
+    importing = true;
     try {
-      toast(big ? "Opening — a big book takes a moment…" : "Opening…");
-      // attachAudio decides for itself whether this is a bundle, by looking
-      // inside rather than at the name
-      const book = await SpineLocal.attachAudio(file);
+      toast("Opening audiobook…");
+      const isBundle = files.length === 1 && await SpineLocal.looksLikeBundle(files[0]);
+      const direct = !isBundle && (files.length > 1 || SpineLocal.isAudioFile(files[0].name));
+      const book = direct ? await SpineLocal.addAudiobook(files) : await SpineLocal.attachAudio(files[0]);
       wantAudioFor = null;
       await loadBook(book.id, "last");
-      toast(`Opened ${book.title || "the book"}`);
-    } catch (e) {
+      toast(book.keepFailed ? "Opened for this session. Browser storage could not save a copy."
+        : "Opened " + (book.title || "the book"));
+    } catch (error) {
       wantAudioFor = null;
-      toast(explain(e && e.message));
+      const message = error?.message || "";
+      toast(message.startsWith("audio-file:") ? "Could not play " + message.slice(11) : explain(message));
+    } finally {
+      importing = false;
     }
   }
 
@@ -36,6 +41,7 @@
     "not-a-spinebook":
       "That file is not a Spine book. Export one from Spine with Export → Phone bundle.",
     "no-audio": "That book has no audio inside it.",
+    "no-audio-files": "Choose an M4B, MP3, M4A, MP4, or a folder containing audio.",
     "audio-compressed":
       "That bundle was packed in a way this reader cannot read.",
     "no-id": "That bundle is missing its book id.",
@@ -44,11 +50,13 @@
     "unsupported": "That zip was written by something other than Spine.",
   }[code] || "Could not open that file.");
 
-  document.getElementById("filePick").addEventListener("change", e => {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = "";        // so picking the same file twice still fires
-    take(f);
-  });
+  for (const id of ["filePick", "folderPick"]) {
+    document.getElementById(id).addEventListener("change", event => {
+      const files = [...event.target.files];
+      event.target.value = "";
+      take(files);
+    });
+  }
 
   document.addEventListener("click", e => {
     if (e.target.id === "blankPick") pick();
@@ -71,7 +79,7 @@
   addEventListener("drop", e => {
     if (!isFile(e)) return;
     e.preventDefault(); depth = 0; veil.classList.remove("on");
-    take(e.dataTransfer.files && e.dataTransfer.files[0]);
+    take([...(e.dataTransfer.files || [])]);
   });
 
   /* A book we remember but whose audio is not loaded this session. The words,

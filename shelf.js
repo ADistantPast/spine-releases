@@ -16,7 +16,7 @@
      /api/about exactly as the desktop and the phone report theirs. There is
      no build step and no version.txt to read, so it is written here — keep
      it in step with VERSION in sw.js, which rotates the cache. */
-  const WEB_VERSION = "1.1.42";
+  const WEB_VERSION = "1.1.64";
   window.SPINE_WEB_VERSION = WEB_VERSION;
 
   const DB_NAME = "spine";
@@ -385,6 +385,155 @@
   const audioUrls = new Map();   // id -> object URL, for this session only
   const attached = new Map();    // id -> Blob, so a reload can re-use it
 
+
+  const audioFileName = name => /\.(m4b|m4a|mp3|mp4)$/i.test(name);
+  const trackKey = (id, index) => id + "-" + index;
+  const splitBooks = new Map();
+  const trackSort = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
+
+  async function inspectMp4(blob) {
+    async function find(start, end, type) {
+      for (let at = start; at <= end - 8;) {
+        const raw = new Uint8Array(await blob.slice(at, Math.min(end, at + 16)).arrayBuffer());
+        const view = new DataView(raw.buffer);
+        let length = view.getUint32(0), header = 8;
+        if (length === 1 && raw.length >= 16) {
+          header = 16;
+          length = Number(view.getBigUint64(8));
+        } else if (!length) length = end - at;
+        if (length < header || length > end - at) break;
+        if (String.fromCharCode(...raw.subarray(4, 8)) === type) {
+          return [at + header, at + length];
+        }
+        at += length;
+      }
+      return null;
+    }
+    const decoder = new TextDecoder();
+    const moov = await find(0, blob.size, "moov");
+    const udta = moov && await find(...moov, "udta");
+    const movie = moov && await find(...moov, "mvhd");
+    const chapters = [];
+    let title = "", duration = 0;
+    if (movie && movie[1] - movie[0] >= 20) {
+      const head = new DataView(await blob.slice(movie[0], Math.min(movie[1], movie[0] + 32)).arrayBuffer());
+      if (head.getUint8(0) === 0) {
+        duration = head.getUint32(16) / head.getUint32(12);
+      } else if (head.getUint8(0) === 1 && head.byteLength >= 32) {
+        duration = Number(head.getBigUint64(24)) / head.getUint32(20);
+      }
+      if (!Number.isFinite(duration) || duration <= 0) duration = 0;
+    }
+    if (!udta) return {title, chapters, duration};
+    const meta = await find(...udta, "meta");
+    const list = meta && await find(meta[0] + 4, meta[1], "ilst");
+    const titleBox = list && await find(...list, "\u00a9nam");
+    const titleData = titleBox && await find(...titleBox, "data");
+    if (titleData && titleData[1] - titleData[0] < 65536) {
+      title = decoder.decode(await blob.slice(titleData[0] + 8, titleData[1]).arrayBuffer()).trim();
+    }
+    const chapterBox = await find(...udta, "chpl");
+    if (chapterBox && chapterBox[1] - chapterBox[0] <= 65536) {
+      const raw = new Uint8Array(await blob.slice(...chapterBox).arrayBuffer());
+      const view = new DataView(raw.buffer);
+      let at = raw[0] === 0 ? 4 : 8;
+      const count = raw[at++];
+      for (let i = 0; i < count && at + 9 <= raw.length; i++) {
+        const seconds = Number(view.getBigUint64(at)) / 10000000;
+        at += 8;
+        const size = raw[at++];
+        if (at + size > raw.length) break;
+        const name = decoder.decode(raw.subarray(at, at + size)).trim();
+        if (!duration || seconds < duration) chapters.push({t: seconds, name: name || "Chapter " + (i + 1)});
+        at += size;
+      }
+    }
+    return {title, chapters, duration};
+  }
+
+  function audioDuration(blob) {
+    return new Promise((resolve, reject) => {
+      const audio = document.createElement("audio");
+      const url = URL.createObjectURL(blob);
+      const finish = seconds => {
+        clearTimeout(deadline);
+        audio.onloadedmetadata = audio.onerror = null;
+        audio.removeAttribute("src");
+        audio.load();
+        URL.revokeObjectURL(url);
+        if (Number.isFinite(seconds) && seconds > 0) resolve(seconds);
+        else reject(new Error("unreadable-audio"));
+      };
+      const deadline = setTimeout(() => finish(0), 15000);
+      audio.preload = "metadata";
+      audio.onloadedmetadata = () => finish(audio.duration);
+      audio.onerror = () => finish(0);
+      audio.src = url;
+    });
+  }
+
+  async function addAudiobook(selection) {
+    const files = selection.filter(file => audioFileName(file.name))
+      .sort((a, b) => trackSort.compare(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
+    if (!files.length) throw new Error("no-audio-files");
+    const ids = [];
+    for (const file of files) ids.push(await idForAudio(file));
+    let id = ids[0];
+    if (ids.length > 1) {
+      const bytes = new TextEncoder().encode("tracks:" + ids.join(","));
+      const digest = await crypto.subtle.digest("SHA-1", bytes);
+      id = [...new Uint8Array(digest).slice(0, 8)].map(value => value.toString(16).padStart(2, "0")).join("");
+    }
+    const existing = await getBook(id);
+    const single = files.length === 1;
+    const blobs = files.map(file => file.slice(0, file.size, mimeFor(file.name)));
+    let duration = 0, title = "";
+    const tracks = [];
+    let chapters = [];
+    for (const [index, file] of files.entries()) {
+      const blob = blobs[index];
+      const meta = blob.type === "audio/mp4" ? await inspectMp4(blob).catch(() => null) : null;
+      let seconds;
+      try {
+        // For an M4B, read the duration from the small metadata header. An iPhone
+        // can refuse a large blob: URL even though it plays through our range server.
+        seconds = /\.(m4b|m4a)$/i.test(file.name) && meta?.duration
+          ? meta.duration : await audioDuration(blob);
+      } catch (_) {
+        throw new Error("audio-file:" + file.name);
+      }
+      const name = file.name.replace(/\.[^.]+$/, "");
+      chapters.push({t: duration, name});
+      duration += seconds;
+      tracks.push({duration: seconds, mime: blob.type});
+      if (single && meta) {
+        title = meta.title;
+        if (meta.chapters.length) chapters = meta.chapters.filter(chapter => chapter.t < seconds);
+      }
+    }
+    title ||= files[0].webkitRelativePath?.split("/")[0] || files[0].name.replace(/\.[^.]+$/, "");
+    const book = {
+      id, title, duration, chapters, segments: [], notes: [], position: 0,
+      bookmark: null, directAudio: true, ...existing, updated: Date.now() / 1000,
+    };
+    if (single) book.audioMime = blobs[0].type;
+    else {
+      book.tracks = tracks;
+      splitBooks.set(id, tracks.length);
+    }
+    for (const [index, blob] of blobs.entries()) holdAudio(single ? id : trackKey(id, index), blob);
+    await putBook(book);
+    try {
+      if (!canKeep()) throw new Error("offline storage unavailable");
+      await askPersist();
+      for (const [index, blob] of blobs.entries()) await keepCopy(single ? id : trackKey(id, index), blob);
+    } catch (_) {
+      book.keepFailed = "browser storage is unavailable or full";
+    }
+    return book;
+  }
+
+
   async function addBundle(file) {
     const { book, audio, audioName } = await readBundle(file);
     if (!book.id) throw new Error("no-id");
@@ -461,7 +610,8 @@
   const workerServed = () =>
     !!(navigator.serviceWorker && navigator.serviceWorker.controller);
 
-  const hasAudio = id => audioUrls.has(id);
+  const hasAudio = id => audioUrls.has(id) || (splitBooks.has(id) &&
+    Array.from({length: splitBooks.get(id)}, (_, i) => trackKey(id, i)).every(key => audioUrls.has(key)));
 
   /* Four bytes is enough to tell a zip from an audio file. Whether it is a
      Spine book specifically is settled by readBundle looking for book.json. */
@@ -586,7 +736,18 @@
      that reports whether a book has its audio, so a book kept on a previous
      visit simply opens. */
   async function tryKept(id, book) {
-    if (audioUrls.has(id)) return true;
+    if (hasAudio(id)) return true;
+    if (book?.tracks?.length > 1) {
+      splitBooks.set(id, book.tracks.length);
+      for (const [i, track] of book.tracks.entries()) {
+        const key = trackKey(id, i);
+        if (audioUrls.has(key)) continue;
+        const part = await keptBlob(key, track.mime);
+        if (!part) return false;
+        holdAudio(key, part);
+      }
+      return true;
+    }
     const blob = await keptBlob(id, book && book.audioMime);
     if (!blob) return false;
     holdAudio(id, blob);
@@ -639,7 +800,9 @@
         // so the list can say which books are ready and which want their file
         const kept = await Promise.all(books.map(async b => {
           await tryKept(b.id, b);
-          return hasKept(b.id);
+          return b.tracks?.length > 1
+            ? (await Promise.all(b.tracks.map((_, i) => hasKept(trackKey(b.id, i))))).every(Boolean)
+            : hasKept(b.id);
         }));
         books.forEach((b, i) => { b._kept = kept[i]; });
         return books
@@ -664,14 +827,21 @@
         return { ...b, missing: !hasAudio(b.id) };
       }
 
-      case "forget":
+      case "forget": {
+        const book = await getBook(rest);
         await dropBook(rest);
-        await dropCopy(rest);
-        { const c = navigator.serviceWorker && navigator.serviceWorker.controller;
-          if (c) try { c.postMessage({ type: "audio-drop", id: rest }); } catch (e) {} }
-        audioUrls.delete(rest);
-        attached.delete(rest);
-        return { ok: true };
+        const keys = [rest, ...((book?.tracks || []).map((_, i) => trackKey(rest, i)))];
+        const worker = navigator.serviceWorker?.controller;
+        for (const key of keys) {
+          await dropCopy(key);
+          worker?.postMessage({type: "audio-drop", id: key});
+          if (audioUrls.has(key)) URL.revokeObjectURL(audioUrls.get(key));
+          audioUrls.delete(key);
+          attached.delete(key);
+        }
+        splitBooks.delete(rest);
+        return {ok: true};
+      }
 
       case "chapters": case "notes": case "position":
       case "bookmark": case "offset": case "title": case "series":
@@ -759,7 +929,7 @@
                     mine: (pin.by || "") === me });
     }
     rows.sort((a, c) => c.at - a.at);
-    return rows.slice(0, 30);
+    return rows;
   }
 
   /* The Worker hands out 26 Crockford characters already, so a code is just
@@ -1025,6 +1195,15 @@
     return { error: "The web reader has no /api/sync/" + rest + "." };
   }
 
+  function servedUrl(id, mode) {
+    const direct = audioUrls.get(id);
+    if (!direct) return "";
+    if (mode === "direct" || !workerServed()) return direct;
+    const url = new URL("spine-audio/" + id, location.href);
+    if (attached.get(id)?.type) url.searchParams.set("type", attached.get(id).type);
+    return url.href;
+  }
+
   window.SpineLocal = {
     api,
     canKeep, keepCopy, keptBlob, hasKept, dropCopy, askPersist, spaceLeft,
@@ -1039,14 +1218,12 @@
        routed differently. Rather than guess which browsers are affected,
        the reader tries the worker, and asks for this if the element says
        it could not load. */
-    audioUrl: (id, mode) => {
-      if (!audioUrls.has(id)) return "";
-      return workerServed() && mode !== "direct"
-        ? new URL(`spine-audio/${id}`, location.href).href
-        : audioUrls.get(id);
-    },
+    audioUrl: servedUrl,
     reoffer: id => { const b = attached.get(id); if (b) tellWorker(id, b); return !!b; },
     hasAudio,
+    addAudiobook,
+    isAudioFile: audioFileName,
+    trackUrl: (id, i) => servedUrl(trackKey(id, i)),
     addBundle,
     receiveByCode,
     attachAudio,

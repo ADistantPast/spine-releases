@@ -15,9 +15,9 @@
    network — and it means a stale cache is served forever until the cache
    name changes. This bit us repeatedly while building: edits appeared to do
    nothing because the worker kept handing back the old file. */
-const VERSION = "spine-web-1.1.42";   // keep in step with WEB_VERSION in shelf.js
+const VERSION = "spine-web-1.1.64";   // keep in step with WEB_VERSION in shelf.js
 const SHELL = [
-  ".", "index.html", "app.js", "shelf.js", "open.js", "style.css",
+  ".", "index.html", "app.js", "audiobook.js", "shelf.js", "open.js", "style.css",
   "manifest.webmanifest",
   /* Versioned URLs. An installed PWA keeps the icon it was installed with,
      and Chrome will not re-fetch an icon whose URL has not changed — so a
@@ -56,8 +56,18 @@ self.addEventListener("message", e => {
   }
 });
 
-function serveAudio(id, request) {
-  const blob = audioBlobs.get(id);
+async function serveAudio(id, request) {
+  let blob = audioBlobs.get(id);
+  if (!blob && /^[a-zA-Z0-9_-]+$/.test(id)) {
+    try {
+      const root = await navigator.storage.getDirectory();
+      const directory = await root.getDirectoryHandle("audio");
+      const handle = await directory.getFileHandle(id);
+      const file = await handle.getFile();
+      const type = new URL(request.url).searchParams.get("type") || "audio/mpeg";
+      blob = file.slice(0, file.size, type);
+    } catch (_) {}
+  }
   // A worker can be stopped and restarted at any time and comes back with
   // an empty Map. 503 rather than 404: the page listens for it and hands
   // the book over again instead of telling the reader it is broken.

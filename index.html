@@ -72,8 +72,14 @@
              Left of the segmented bar: out on the right it was setting the
              row's end, and the tabs sit better against their own width.
              Filled from SUN_ICON / MOON_ICON so each is drawn once. -->
-        <button class="btn ghost icon-btn theme-btn" id="btnTheme" title="Switch to light">
+        <button class="btn ghost icon-btn toolbar-icon theme-btn" id="btnTheme" title="Switch to light">
           <span class="ico-sun"></span><span class="ico-moon"></span>
+        </button>
+        <button class="btn ghost icon-btn toolbar-icon settings-btn" type="button" id="btnSettings" title="Settings" aria-label="Settings" aria-controls="drawer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.4 3h3.2l.6 2.2 1.5.9 2.2-.6 1.6 2.8-1.6 1.6v1.8l1.6 1.6-1.6 2.8-2.2-.6-1.5.9-.6 2.2h-3.2l-.6-2.2-1.5-.9-2.2.6-1.6-2.8 1.6-1.6V9.9L4.5 8.3l1.6-2.8 2.2.6 1.5-.9z" transform="translate(0 1.25)"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
         </button>
         <div class="segbar" id="segbar" role="tablist">
           <div class="seg-ind" id="segInd" aria-hidden="true"></div>
@@ -85,13 +91,7 @@
       </div>
       <!-- A phone has no window to pop out of, so this reads as a plain
            switch back to the full page rather than a "close the pop-out". -->
-      <button class="btn ghost pop-exit" id="btnPopExit" title="Back to the full page">
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
-             stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
-          <path d="M4.5 6 H19.5 M4.5 12 H19.5 M4.5 18 H14" />
-        </svg>
-        Full page
-      </button>
+
     </header>
 
     <section class="reader" id="reader" tabindex="0">
@@ -113,9 +113,9 @@
       <div class="lyric-lines" id="lyricLines"></div>
     </section>
 
-    <footer class="transport" id="transport" hidden>
-      <div class="grab" id="grab" title="Swipe up for more controls"></div>
-
+    <footer class="transport" id="transport" data-view="controls" hidden>
+      <div class="dock-stack">
+      <div class="dock-face dock-controls" data-card="controls" aria-label="Playback controls">
       <div class="tp-row primary">
         <button class="tp icon-btn" id="prevCh" title="Previous chapter"></button>
         <button class="tp icon-btn" id="back30" title="Back 30 seconds"></button>
@@ -124,6 +124,33 @@
         <button class="tp icon-btn" id="nextCh" title="Next chapter"></button>
       </div>
 
+      <div class="tp-row more">
+        <button class="tp icon-btn" id="btnBookmark" title="Save a bookmark to resume from later">
+        </button>
+        <button class="tp icon-btn note-btn" id="btnNoteHere" title="Add a note at this moment">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+            <rect x="4.5" y="3.5" width="15" height="17" rx="2.5" />
+            <path d="M8.5 9 H15.5 M8.5 13 H15.5 M8.5 17 H13" />
+          </svg>
+        </button>
+        <div class="vol" id="volWrap">
+          <button class="tp icon-btn" id="btnVol" aria-controls="volPop" aria-expanded="false" title="Volume" aria-label="Volume"></button>
+          <div class="vol-pop" id="volPop" hidden>
+            <input type="range" id="volRange" min="0" max="100" step="1" value="100"
+                   aria-label="Volume">
+            <label class="vol-value"><input id="volNumber" type="number" inputmode="numeric" min="0" max="100" step="1" value="100" aria-label="Volume percentage"><span>%</span></label>
+          </div>
+        </div>
+        <button class="tp" id="speed" title="Playback speed"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M3 17a9 9 0 1 1 18 0 M12 14l4-5 M6 17h12"/></svg><span class="dock-value" id="speedValue">1×</span></button>
+        <button class="tp" id="sleep" title="Stop playing after a while"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M19.5 14.5a8 8 0 0 1-10-10 8.3 8.3 0 1 0 10 10Z"/></svg><span class="dock-value" id="sleepValue"></span></button>
+        <!-- not the desktop's pop-out arrow: nothing pops out on a phone,
+             this just switches to the one-sentence reading view -->
+        <button class="tp wide" id="btnMark" title="Put a chapter mark at this moment"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M5 21V3l14 5-14 5"/></svg></button>
+
+      </div>
+      </div>
+      <div class="dock-face dock-timeline" data-card="timeline" aria-label="Timeline">
       <div class="timeline" id="timeline">
         <span class="clock" id="clockNow">0:00:00</span>
         <div class="track" id="track">
@@ -142,6 +169,7 @@
                pseudo-elements on .ticks: that box is inset by half the
                thumb, so caps hung on it sat 5.5px short of the ends. -->
           <i class="track-cap left"></i><i class="track-cap right"></i>
+          <div class="place-pins" id="placePins"></div>
           <div class="ticks" id="ticks"></div>
           <!-- The squircle you drag, drawn by us rather than by the input.
                The native thumb cannot be lifted above the chapter marks
@@ -153,30 +181,13 @@
           </div>
         </div>
         <span class="clock dim" id="clockEnd">0:00:00</span>
+        <span class="timeline-chapter-name" id="timelineChapterName" hidden></span>
       </div>
 
-      <div class="tp-row more">
-        <button class="tp icon-btn" id="btnBookmark" title="Save a bookmark to resume from later">
-        </button>
-        <button class="tp icon-btn note-btn" id="btnNoteHere" title="Add a note at this moment">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-               stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-            <rect x="4.5" y="3.5" width="15" height="17" rx="2.5" />
-            <path d="M8.5 9 H15.5 M8.5 13 H15.5 M8.5 17 H13" />
-          </svg>
-        </button>
-        <button class="tp" id="speed" title="Playback speed">1.0X</button>
-        <button class="tp" id="sleep" title="Stop playing after a while">Timer</button>
-        <!-- not the desktop's pop-out arrow: nothing pops out on a phone,
-             this just switches to the one-sentence reading view -->
-        <button class="tp wide" id="btnMark" title="Put a chapter mark at this moment">Mark</button>
-        <button class="tp icon-btn" id="btnPop" title="Reading view">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-               stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-            <path d="M4.5 7 H19.5 M4.5 12 H19.5 M7.5 17 H16.5" />
-          </svg>
-        </button>
       </div>
+        <button type="button" class="dock-next" id="dockNext" aria-label="Show timeline" title="Show timeline"></button>
+      </div>
+      <div id="placePicker" role="group" aria-label="Go to saved place" hidden></div>
     </footer>
   </main>
 </div>
@@ -238,11 +249,13 @@
      a media picker — Photo Library and Take Video, with no way to reach the
      Files app at all. With no filter you get Browse, which is where a book
      someone sent you actually lives. -->
-<input type="file" id="filePick" hidden>
+<input type="file" id="filePick" multiple hidden>
+<input type="file" id="folderPick" webkitdirectory multiple hidden>
 
 <!-- shelf.js stands in for the server app.js expects, so it has to be first -->
 <script src="shelf.js"></script>
 <script src="open.js"></script>
+<script src="audiobook.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
