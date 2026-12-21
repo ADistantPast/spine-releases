@@ -56,18 +56,6 @@
         <label class="find">
           <input id="find" type="search" placeholder="Find a word" autocomplete="off">
         </label>
-        <!-- Where you are with your books, shared between your own devices.
-             In the row with the rest of them now. It used to be absolutely
-             positioned into the bar's empty top-right, which meant one
-             placement for the wide bar and another for the column — and the
-             cascade got that wrong twice. In the flow it needs neither. -->
-        <div class="sync" id="syncWrap">
-          <button class="sync-btn" id="syncDot" title="Syncing between your devices"
-                  aria-label="Syncing between your devices">
-            <span class="sync-led" id="syncLed"></span><span id="syncLabel">Sync</span>
-          </button>
-          <div class="sync-pop" id="syncPop" hidden></div>
-        </div>
         <!-- Dark or light, showing the thing you would be switching *to*.
              Left of the segmented bar: out on the right it was setting the
              row's end, and the tabs sit better against their own width.
@@ -81,6 +69,21 @@
             <circle cx="12" cy="12" r="3"/>
           </svg>
         </button>
+        <!-- Where you are with your books, shared between your own devices.
+             Last of the three small controls, in the row with theme and
+             settings at every width. It used to sit alone in the bar's
+             top-right on a phone, absolutely positioned over the title row,
+             which left it looking like a status light for the whole app
+             rather than a button beside its siblings — and the title had
+             to reserve clearance for a thing that was not in its row.
+             In the flow, the search box simply gives up the width. -->
+        <div class="sync" id="syncWrap">
+          <button class="sync-btn" id="syncDot" title="Syncing between your devices"
+                  aria-label="Syncing between your devices">
+            <span class="sync-led" id="syncLed"></span><span id="syncLabel">Sync</span>
+          </button>
+          <div class="sync-pop" id="syncPop" hidden></div>
+        </div>
         <div class="segbar" id="segbar" role="tablist">
           <div class="seg-ind" id="segInd" aria-hidden="true"></div>
           <button class="seg-btn" id="btnImport" role="tab">Import</button>

@@ -1452,23 +1452,14 @@ h1[contenteditable="true"]{border-bottom-color:var(--accent);outline:none}
      device the moment the native padding came off: "NOTHING OPEN" sat behind
      the clock. */
   .bar{gap:12px;padding:calc(20px + var(--safe-t)) calc(22px + var(--safe-r)) 16px calc(22px + var(--safe-l))}
-  /* Back to the bar's own top-right corner. Here the corner really is empty
-     — the bar is a column — and in flow the pill would take a whole line of
-     its own above the search box, which is what it did when this rule was
-     missing. */
-  /* .bar .sync, not .sync: the wide-layout rule further down the file
-     is a plain .sync, and a later rule of equal specificity wins. The
-     pill therefore stayed in flow at every width and took a whole line
-     of its own in this column — including on a Fold, where a coarse
-     pointer puts a wide screen in this layout. The desktop copy never
-     showed it because its rule is scoped .app:not(.compact) and so
-     outranks its own. */
-  .bar .sync{position:absolute;top:calc(18px + var(--safe-t));right:calc(22px + var(--safe-r));margin-bottom:0;order:0}
-  /* Clearance for the pill, which is absolute here and so cannot push the
-     title aside. 74px was the width of the pill when it carried the word
-     "Unsynced"; it is a 36px circle at this width now, so the title was
-     reserving nearly forty pixels it no longer needed and wrapping early. */
-  .bar .bar-title{padding-right:48px}
+  /* The sync orb sits in the tools row here too, after theme and settings,
+     rather than pinned alone in the title row's top-right corner. That
+     corner placement needed the title to reserve clearance for it and
+     still read as a separate status light; in the row the three small
+     controls group together and the search box gives up the width.
+     .bar .sync, not .sync, so this outranks the plain .sync rules
+     further down the file whatever order they end up in. */
+  .bar .sync{position:relative;top:auto;right:auto;margin-bottom:0}
   /* Thumb-sized, matching .lib-actions .row-go below. The hint takes its own
      line: measured at 375px it was ellipsised down to "Hold a bo…" sharing
      one with the select. */
@@ -2264,8 +2255,10 @@ h1[contenteditable="true"]{border-bottom-color:var(--accent);outline:none}
   .bar-tools{flex:1 1 100%;flex-wrap:wrap;row-gap:8px;justify-content:flex-start}
   .find{order:2;flex:1 1 150px;min-width:0}
   .find input{width:100%}
-  .sync{order:3}
-  .toolbar-icon{order:4}
+  /* theme, settings, then the sync orb: the three small controls together
+     at the row's right end, in the order they sit in the markup */
+  .toolbar-icon{order:3}
+  .sync{order:4}
   .segbar{order:5;flex:1 1 100%}
   .seg-btn{flex:1 1 0}
 }
@@ -2465,8 +2458,8 @@ h1[contenteditable="true"]{border-bottom-color:var(--accent);outline:none}
 .bar.stacked #btnOpen{order:1;flex:0 0 auto}
 .bar.stacked .find{order:2;flex:1 1 150px;min-width:0}
 .bar.stacked .find input{width:100%}
-.bar.stacked .sync{order:3}
-.bar.stacked .toolbar-icon{order:4}
+.bar.stacked .toolbar-icon{order:3}
+.bar.stacked .sync{order:4}
 .bar.stacked .segbar{order:5;flex:1 1 100%}
 .bar.stacked .seg-btn{flex:1 1 0}
 
