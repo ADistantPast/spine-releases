@@ -1450,8 +1450,15 @@ h1[contenteditable="true"]{border-bottom-color:var(--accent);outline:none}
      until now Android padded the whole WebView out of the system bars and iOS
      was never checked under a notch with the bar on screen. Seen on the real
      device the moment the native padding came off: "NOTHING OPEN" sat behind
-     the clock. */
-  .bar{gap:12px;padding:calc(20px + var(--safe-t)) calc(22px + var(--safe-r)) 16px calc(22px + var(--safe-l))}
+     the clock.
+     Horizontally it is a plain 22px both sides, deliberately not
+     22px + --safe-l/r: those insets are rectangles for a cutout that sits
+     mid-height in landscape, and the bar is above it. Adding the right one
+     shoved the whole tools row and segbar ~40px left of the right edge on
+     an unfolded Fold in landscape, while the left stayed at 22 — reported
+     as the right side's padding looking off. The page and transport keep
+     the side insets; their contents do pass the cutout. */
+  .bar{gap:12px;padding:calc(20px + var(--safe-t)) 22px 16px}
   /* The sync orb sits in the tools row here too, after theme and settings,
      rather than pinned alone in the title row's top-right corner. That
      corner placement needed the title to reserve clearance for it and
