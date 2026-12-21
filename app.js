@@ -803,7 +803,9 @@ function scrollToTime(t, behavior) {
 
      Only if nobody else has scrolled since, so it can never yank a reader
      who took hold of the page in between. */
-  if (far || behavior === "instant") {
+  if (far) {   /* settle passes are for far-jump estimates; a non-far
+     instant snap is already measured against laid-out paragraphs, and
+     two more rect reads only re-pay forced layout on return */
     /* Twice more, at a frame and at a quarter of a second.
        One frame is not enough: the layout keeps settling as paragraphs come
        into view, and Chromium's own scroll anchoring moves scrollTop while
@@ -869,7 +871,13 @@ let readTimer = null;
 const readSettled = () => readUpTo === readTarget && readMax === readTarget;
 
 function markRead(target) {
-  readTarget = Math.max(-1, Math.min(target, pw.el.length - 1));
+  const clamped = Math.max(-1, Math.min(target, pw.el.length - 1));
+  /* Already there and settled: the loops below would rewrite ~1,000 class
+     attributes to say nothing new, invalidating style/layout on the way
+     into the next rect read. That is the return-from-Instagram case, where
+     focus loss paused the element and the lit word never moved. */
+  if (clamped === readTarget && readSettled()) return;
+  readTarget = clamped;
 
   // the screenful you are actually looking at, before the next paint
   for (let j = Math.max(0, readTarget - READ_NOW); j <= readTarget; j++)
@@ -911,6 +919,9 @@ function stepRead(budget) {
 /* quiet: light the word but do not scroll to it — for when the page has
    already been placed and a second scroll would only shift it. */
 function setNow(i, quiet) {
+  /* Same word, quiet: it is already lit, its segment already live, and
+     markRead would only re-assert the same classes. */
+  if (quiet && i === nowIdx && pw.el[i]) return;
   if (nowIdx >= 0 && pw.el[nowIdx]) pw.el[nowIdx].classList.remove("now");
 
   markRead(i);
@@ -1309,7 +1320,10 @@ const endRailDrag = () => { railDragging = false; };
 scrollRail.addEventListener("pointerup", endRailDrag);
 scrollRail.addEventListener("pointercancel", endRailDrag);
 
+let lastSeenReturn = null;   // {bookId, idx, w, h, compact} at last frame
 function frame() {
+  if (book) lastSeenReturn = { bookId: book.id, idx: nowIdx,
+    w: innerWidth, h: innerHeight, compact };
   if (book && !audio.paused) {
     const t = audio.currentTime;
     // Driven by the playhead, never by the browse position: the lit chapter
@@ -1364,10 +1378,14 @@ function queueFrame(gen) {
   // Capture this generation now, not the mutable frameGen when the callback runs.
   frameRequest = requestAnimationFrame(() => frameLoop(gen));
 }
-function restartFrameLoop() {
+function restartFrameLoop(defer) {
   if (frameRequest !== null) cancelAnimationFrame(frameRequest);
   frameFailed = false;
-  frameLoop(++frameGen);   // update immediately, even if the old RAF was lost
+  /* On the resume path, queue instead of running frame() synchronously
+     inside the return task: the first paint after coming back should not
+     wait behind highlight/timeline work. */
+  if (defer) queueFrame(++frameGen);
+  else frameLoop(++frameGen);   // update immediately, even if the old RAF was lost
 }
 function frameLoop(gen) {
   if (gen !== frameGen) return;
@@ -1390,7 +1408,7 @@ queueFrame(frameGen);
    steal audio focus or pull someone away from where they chose to browse. */
 function recoverPlaybackFrame() {
   if (!book || document.hidden || audio.paused) return;
-  if (performance.now() - lastFrameAt > 1000) restartFrameLoop();
+  if (performance.now() - lastFrameAt > 1000) restartFrameLoop(true);
 }
 audio.addEventListener("timeupdate", recoverPlaybackFrame);
 audio.addEventListener("playing", recoverPlaybackFrame);
@@ -2045,9 +2063,14 @@ window.SpineMedia = {
   seekTo: ms => playFrom((+ms || 0) / 1000),
 };
 
-function pushMediaState() {
+let lastMediaPushKey = "";
+function pushMediaState(event) {
   const n = window.SpineNative;
   if (!n || !n.updateMedia || !book) return;
+  const pushKey = [book.id, Math.round(audio.currentTime * 1000),
+    !audio.paused, audio.playbackRate].join("|");
+  if (event?.type !== "seeked" && pushKey === lastMediaPushKey) return;
+  lastMediaPushKey = pushKey;
   const ch = book.chapters[chapterAt(audio.currentTime)];
   try {
     n.updateMedia(
@@ -2663,7 +2686,7 @@ function reconcilePlayback() {
       ` err=${audio.error ? audio.error.code : "none"}` +
       ` loopIdleMs=${Math.round(performance.now() - lastFrameAt)}`);
   } catch (e) { /* never let a log line break the recovery */ }
-  if (performance.now() - lastFrameAt > 1000) restartFrameLoop();
+  if (performance.now() - lastFrameAt > 1000) restartFrameLoop(true);
   if (wantPlaying && audio.paused && !audio.error) {
     const p = audio.play();
     if (p && p.catch) p.catch(err => {
@@ -2677,12 +2700,45 @@ function reconcilePlayback() {
   if (typeof pushMediaState === "function") pushMediaState();
 }
 
+let snapReturnTimer = null, lastSnapReturnAt = 0;
+function scheduleSnapOnReturn() {
+  /* visibilitychange, pageshow and SpineResumed can all fire for one
+     return; the snap is the expensive part, so it runs once. */
+  if (snapReturnTimer !== null) return;
+  if (performance.now() - lastSnapReturnAt < 1000) return;
+  snapReturnTimer = setTimeout(() => {
+    snapReturnTimer = null;
+    lastSnapReturnAt = performance.now();
+    snapOnReturn();
+  }, 60);
+}
+
 function snapOnReturn() {
   if (!book) return;
+  const startedAt = performance.now();
   reconcilePlayback();
+  const wasFollowing = follow;
   follow = true;
   browseT = audio.currentTime;
-  snapToPlayhead("instant");
+  /* Skip the snap when nothing moved. Another app taking audio focus
+     pauses the element, so on return the lit word is still the playhead
+     word, follow was already on, and the viewport is the one we left.
+     Snapping anyway paid ~1,000 class writes and forced layout over
+     content-visibility paragraphs to scroll to where we already were —
+     the measured multi-second stalls, and the "stopped responding"
+     dialog on return. Any real change (word advanced while away,
+     browsing, fold/rotate, compact toggle, different book) snaps as
+     before. */
+  const seen = lastSeenReturn;
+  const unchanged = wasFollowing && !compact && nowIdx >= 0 && seen &&
+    seen.bookId === book.id && seen.idx === nowIdx &&
+    seen.w === innerWidth && seen.h === innerHeight && !seen.compact &&
+    wordAt(audio.currentTime) === nowIdx;
+  if (!unchanged) snapToPlayhead("instant");
+  try {
+    console.log(`[resume] snap=${unchanged ? "skipped" : "done"}` +
+      ` ms=${Math.round(performance.now() - startedAt)}`);
+  } catch (e) { /* never let a log line break the recovery */ }
   /* Longer than a scroll animation needs, because the scroll this has to
      survive is not ours and does not arrive on our schedule. Coming back to
      a backgrounded page restores the scroll position and re-runs the
@@ -2697,9 +2753,9 @@ function snapOnReturn() {
   autoScrollUntil = performance.now() + 2000;
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) setTimeout(snapOnReturn, 60);
+  if (!document.hidden) scheduleSnapOnReturn();
 });
-addEventListener("pageshow", () => setTimeout(snapOnReturn, 60));
+addEventListener("pageshow", scheduleSnapOnReturn);
 
 
 function selectDock(view) {
@@ -5765,8 +5821,14 @@ async function coverCall(path,body) {
   const response=await fetch(COVER_SERVICE+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   if(!response.ok)throw new Error("Cover sync unavailable");return response.json();
 }
-async function syncBookCovers() {
+let lastCoverSyncAt = 0;
+async function syncBookCovers(force) {
   if(coverSyncBusy){coverSyncAgain=true;return;}
+  /* Resume, focus, visibility and the 30s interval all ask at once on
+     return; one run a half-minute is freshness enough, and it should not
+     compete with the first paint back. Explicit cover changes force. */
+  if(!force && performance.now() - lastCoverSyncAt < 25000) return;
+  lastCoverSyncAt = performance.now();
   coverSyncBusy=true;
   try {
     const info=typeof syncApi==="function"?await syncApi("/api/sync"):await api("/api/sync");
@@ -5790,12 +5852,12 @@ async function syncBookCovers() {
   }catch(e){ /* Keep local art offline; retry when the app resumes or at the next poll. */ }
   finally{coverSyncBusy=false;if(coverSyncAgain){coverSyncAgain=false;setTimeout(syncBookCovers,250);}}
 }
-window.SpineCoverChanged=id=>{if(book?.id===id)updateBookCover();syncBookCovers();};
+window.SpineCoverChanged=id=>{if(book?.id===id)updateBookCover();syncBookCovers(true);};
 setInterval(()=>{if(!document.hidden)syncBookCovers();},30000);
 window.addEventListener("focus",syncBookCovers);
 document.addEventListener("click",e=>{if(e.target.closest?.("#syncGo"))syncBookCovers();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncBookCovers();});
 const coverResume=window.SpineResumed;
-window.SpineResumed=function(){if(coverResume)coverResume.apply(this,arguments);syncBookCovers();};
+window.SpineResumed=function(){if(coverResume)coverResume.apply(this,arguments);setTimeout(syncBookCovers,1500);};
 setTimeout(()=>{updateBookCover();syncBookCovers();},1200);
 /* ---- end shared square cover art ------------------------------------- */
