@@ -237,3 +237,232 @@ is very good, but it guesses at names and invented spellings, adds its own
 punctuation, and now and then writes something during a silence that nobody
 said. It is excellent for following along and for searching. It is not a
 substitute for the ebook.
+
+---
+
+## For maintainers and AI assistants: how releases work
+
+Read this before shipping anything. It was written from the actual published
+releases (checked 2026-12-20 against v1.1.42, v1.1.49, v1.1.58, v1.1.62,
+v1.1.64, and the v1.1.65-preview.1 / v1.1.66-preview.1 pre-releases), not from
+assumptions. If a future release contradicts it, update this section in the
+same change.
+
+### The one rule that matters most
+
+**A commit to this repository does not update anyone's app.** Installed copies
+of Spine check one URL:
+
+```
+https://github.com/ADistantPast/spine-releases/releases/latest/download/update.json
+```
+
+That is the `update.json` asset on the newest **non-prerelease** GitHub
+release. Until a new release is published with a new `update.json` whose
+`version` is higher than what an install already has, phones and desktops see
+no update — no matter what was pushed to `main`, and no matter what version
+strings in this repo say. (GitHub Pages does serve this repo's web reader, so
+web-reader changes go live on push; that is the only thing a push ships.)
+
+### There are three interface copies. Do not mix them up.
+
+The reader UI exists in three variants that look alike and are **not**
+interchangeable:
+
+1. **Web reader (this repo).** `index.html`, `app.js`, `style.css`, plus
+   `shelf.js`, `open.js`, `audiobook.js`, `sw.js`, the manifest and icons.
+   Here `app.js`'s `api()` calls go to `SpineLocal` in `shelf.js`, which
+   stands in for a server using IndexedDB/OPFS in the browser.
+2. **Android interface.** The copy inside the Android app (and in the
+   `spine-android-web-<version>.zip` update payload). It talks to the phone
+   app's own local server for the library, positions and audio.
+3. **Desktop interface.** The copy inside the Windows app (and in the
+   desktop interface zip payload). It talks to the desktop backend.
+
+**Never zip this repo's files as the Android or desktop interface update.**
+The web copy reads books from browser storage; applied to the phone it cannot
+see the phone's library. Interface zips must be built from the matching
+interface copy in the private source. Likewise, a UI change made in this repo
+must be applied to the other copies in the private source, or the next
+publish from there will overwrite it here.
+
+### Where the version number lives
+
+One version number covers everything; never reuse a number, including ones
+used by preview builds.
+
+- This repo: `WEB_VERSION` in `shelf.js` and `VERSION` (`"spine-web-<version>"`)
+  in `sw.js`. **Bump both together** — the service worker serves the shell
+  cache-first, so a stale `VERSION` means installed web readers keep the old
+  files indefinitely.
+- Private source: `APP_VERSION` in `app.py`, `AppVersion` in `Spine.iss`, and
+  `versionName` in `android/app/build.gradle.kts` must agree.
+- Android `versionCode` increments on **every** Android build, preview or
+  stable (1.1.42 = 63, 1.1.65 preview = 84, 1.1.66 preview = 85, so the next
+  Android build is 86). Android refuses to install a lower or equal code over
+  an existing install.
+- Wear OS has its own APK/version; bump it when the watch app changes.
+
+### Release types and their assets
+
+Tags are `v<version>` for stable (e.g. `v1.1.64`) and
+`v<version>-preview.<n>` for previews (e.g. `v1.1.66-preview.1`). Previews
+**must** be marked pre-release on GitHub, or they become "latest" and the
+update feed points at a test build. Verified patterns:
+
+- **Full / native release** (engine or native code changed; e.g. v1.1.64):
+  `Spine-<version>.apk`, `Spine-latest.apk` (byte-identical alias of the
+  versioned APK), `Spine-Installer-<version>.exe` if Windows native changed,
+  and `update.json`. In v1.1.64 the manifest carried no interface zips —
+  everyone takes the full download.
+- **Android APK release** (e.g. v1.1.58, v1.1.62): `Spine-<version>.apk`,
+  `Spine-latest.apk`, usually `spine-android-web-<version>.zip` and a desktop
+  interface zip, `Spine-Wear-<wearversion>.apk` if the watch changed (v1.1.58
+  re-uploaded the 1.1.57 wear APK), and `update.json`. No new Windows
+  installer; the manifest carries the old one forward (below).
+- **Interface-only update:** no new APK or installer. The release carries the
+  interface zips — `spine-android-web-<version>.zip` for Android and the
+  desktop zip (named `spine-web-<version>.zip` in v1.1.42,
+  `Spine-Desktop-UI-<version>.zip` in v1.1.49/v1.1.58; v1.1.49 also carried a
+  `Spine-Web-<version>.zip`) — plus `update.json` with a bumped `version`.
+  Installs whose native app is new enough swap the interface files in place;
+  older ones fall back to the APK/installer the manifest points at. That
+  fallback is why the manifest must always carry working installer/APK
+  entries, even when they did not change.
+- **Preview build** (e.g. v1.1.65-preview.1, v1.1.66-preview.1): pre-release
+  flag set, a single `Spine-<version>.apk` asset, no `update.json`, notes say
+  it is a test build to install over the current copy. Previews consume their
+  version number and `versionCode` permanently.
+
+### The update.json manifest
+
+Every stable release carries `update.json`. Shape, as published (v1.1.42
+through v1.1.64):
+
+```json
+{
+  "version": "1.1.64",
+  "notes": "One or two plain sentences shown in the update prompt.",
+  "installer": { "url": ".../Spine-Installer-<v>.exe", "size": 0, "sha256": "..." },
+  "web":       { "url": ".../Spine-Desktop-UI-<v>.zip", "size": 0, "sha256": "..." },
+  "webRequiresApp": "1.1.44",
+  "android": {
+    "url": ".../Spine-<v>.apk", "size": 0, "sha256": "...",
+    "apk":  { "url": ".../Spine-<v>.apk", "size": 0, "sha256": "..." },
+    "web":  { "url": ".../spine-android-web-<v>.zip", "size": 0, "sha256": "...",
+              "requiresApp": "1.1.58" },
+    "wear": { "url": ".../Spine-Wear-<v>.apk", "size": 0, "sha256": "...",
+              "requiresPhone": "1.1.57" }
+  }
+}
+```
+
+Rules that the published manifests follow:
+
+- **Every payload entry has `url`, exact byte `size`, and `sha256`.** Installs
+  verify the hash before replacing anything; a wrong size or hash means the
+  update is refused.
+- **Unchanged payloads are carried forward by pointing at the older release's
+  URL**, with that file's original size/hash — e.g. v1.1.62's manifest points
+  `installer` at the 1.1.44 installer in the v1.1.49 release, `web` at the
+  1.1.58 desktop zip, and `wear` at the 1.1.57 wear APK; v1.1.64's manifest
+  likewise carries the 1.1.57 wear APK forward. Do not re-upload identical
+  payloads under the new tag just to make URLs match the version, and never
+  drop an entry because it did not change.
+- `android.url`/`size`/`sha256` duplicate `android.apk` (legacy field; keep
+  both, identical).
+- `webRequiresApp` is the oldest desktop native version that may take the
+  desktop interface zip; `android.web.requiresApp` is the same floor for
+  Android; `android.wear.requiresPhone` is the oldest phone version the wear
+  APK works with. Set the floor to the first native version containing
+  whatever the new interface depends on — when in doubt, the current version.
+  In v1.1.64 the `web`/`android.web` entries were omitted entirely because
+  that release required the full download; omitting them is how you force
+  that.
+- `notes` is a single string, not a list.
+
+### Signing: why APKs are built on the owner's PC
+
+Published APKs are signed with the Android debug keystore on the owner's
+machine (`~/.android/debug.keystore`). Android refuses to upgrade an install
+whose signing certificate changed, so an APK built on any other machine —
+including an AI assistant's — **will not install over existing copies**
+without uninstalling first and losing the on-phone library. Build and sign
+APKs (phone and wear) on the owner's PC with that keystore. Interface-only
+updates do not have this problem, which is another reason to prefer them
+when native code did not change.
+
+### Checklist: interface-only update
+
+1. Make the change in **all** interface copies it applies to (private source
+   Android + desktop, and this repo for the web reader).
+2. Pick the next unused version. Bump `WEB_VERSION` + `sw.js` `VERSION` here;
+   bump the private-source version strings to match.
+3. Push this repo (web reader goes live via Pages).
+4. Build `spine-android-web-<version>.zip` from the **Android** interface
+   copy and the desktop zip from the **desktop** copy. (Exact zip contents
+   are defined by the private source's packaging; not verified from this
+   repo — check a previous zip or the private build before inventing a
+   layout.)
+5. Write `update.json`: new `version`/`notes`, new zip entries with size +
+   sha256, installer/APK/wear carried forward from the previous manifest.
+6. Publish a non-prerelease GitHub release tagged `v<version>` with the zips
+   and `update.json`. (Also re-upload `Spine-latest.apk` only if the APK
+   changed; otherwise the previous release's alias is what
+   `releases/latest/download/Spine-latest.apk` must still resolve to — note
+   that URL resolves against the *newest* release, so if the new release has
+   no `Spine-latest.apk` asset, that download link breaks. When in doubt,
+   include a copy of the current APK as `Spine-latest.apk`.)
+7. Verify (below) before telling anyone to update.
+
+### Checklist: full Android / Windows release
+
+1. Bump version everywhere above; increment Android `versionCode` (and wear
+   if it changed).
+2. Build APK(s) on the owner's PC with the existing keystore; build the
+   Windows installer if native Windows code changed.
+3. Release assets: `Spine-<version>.apk`, `Spine-latest.apk` (identical
+   bytes), `Spine-Wear-<version>.apk` if changed,
+   `Spine-Installer-<version>.exe` if built, interface zips if installs
+   should also be able to patch in place, and `update.json`.
+4. Manifest: point changed entries at the new assets, carry the rest forward,
+   set `requiresApp`/`webRequiresApp` floors honestly (omit the zip entries
+   to force the full download, as v1.1.64 did).
+5. Publish as non-prerelease `v<version>`, then verify.
+
+### Checklist: preview build
+
+1. Use the next version number and `versionCode` — they are spent even if the
+   preview is discarded.
+2. Tag `v<version>-preview.<n>`, mark **pre-release**, attach only
+   `Spine-<version>.apk`, no `update.json`, notes say what to test and that
+   it installs over the current copy.
+
+### Verification, every release
+
+- `releases/latest/download/update.json` returns the new version (this also
+  proves the release is not flagged pre-release and is the newest stable).
+- Every `size`/`sha256` in the manifest matches the asset it points at,
+  including carried-forward entries.
+- `releases/latest/download/Spine-latest.apk` downloads and is the intended
+  APK.
+- The web reader on GitHub Pages reports the new version (Library footer),
+  which proves `WEB_VERSION`/`sw.js` were bumped and Pages rebuilt.
+- On a real phone: Check for updates offers the new version, applies it, and
+  the library/positions survive. On Windows likewise if the desktop zip or
+  installer changed.
+
+### Current state (2026-12-20) — update this when it changes
+
+- Latest stable release: **1.1.64**. Previews 1.1.65 (code 84) and 1.1.66
+  (code 85) exist as pre-releases, so the next version is **1.1.67** and the
+  next Android `versionCode` is **86**.
+- This repo's `main` already contains a sync-orb toolbar layout change and a
+  bump to 1.1.67 (`shelf.js`/`sw.js`), but **no 1.1.67 release or
+  `update.json` has been published**, so installed apps still see 1.1.64.
+  The layout change has not been applied to the Android/desktop interface
+  copies.
+- The private source repo on GitHub is stale (HEAD `114306a`, 2026-11-06,
+  Android 1.1.42/code 63) compared with published builds; the current source
+  is on the owner's machine. Do not build releases from the GitHub copy of
+  the private repo until it is brought up to date.
