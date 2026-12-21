@@ -454,18 +454,25 @@ when native code did not change.
 
 ### Current state (2026-12-21) — update this when it changes
 
-- Latest stable release: **1.1.69** (Android interface-only update; the APK
+- Latest stable release: **1.1.70** (Android interface-only update; the APK
   remains 1.1.64). Previews 1.1.65 (code 84) and 1.1.66 (code 85) exist as
-  pre-releases, so the next version is **1.1.70** and the next Android
+  pre-releases, so the next version is **1.1.71** and the next Android
   `versionCode` is **86**.
 - The 1.1.67 sync-orb toolbar layout change, the 1.1.68 top-bar
-  right-padding fix, and the 1.1.69 vertical segbar padding fix are
-  published for Android (interface zips built from the 1.1.64 APK
-  interface); the first two are also in this repo's web reader
-  (`shelf.js`/`sw.js` at 1.1.69), while the segbar rule it fixes exists
-  only in the Android interface copy. None has been applied to the desktop
-  interface copy, and none of these releases carries a desktop zip, so
-  Windows sees no interface change in them.
+  right-padding fix, the 1.1.69 vertical segbar padding fix, and the
+  1.1.70 return-from-other-app stall fix (skip the playhead re-snap and
+  forced layout when nothing moved while away; coalesce duplicate
+  resume/media/cover-sync work) are published for Android (interface zips
+  built from the 1.1.64 APK interface); all but the segbar rule — which
+  exists only in the Android interface copy — are also in this repo's web
+  reader (`shelf.js`/`sw.js` at 1.1.70). None has been applied to the
+  desktop interface copy, and none of these releases carries a desktop
+  zip, so Windows sees no interface change in them.
+- Android Auto does not list Spine: the APK has a media session but no car
+  meta-data or media browser service. A ready-to-apply native patch
+  package (MediaBrowserServiceCompat on PlaybackService, automotive app
+  description, manifest changes) is prepared locally; it needs the current
+  source and signing key on the owner's machine to build.
 - The private source repo on GitHub is stale (HEAD `114306a`, 2026-11-06,
   Android 1.1.42/code 63) compared with published builds; the current source
   is on the owner's machine. Do not build releases from the GitHub copy of
