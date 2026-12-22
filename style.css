@@ -3067,6 +3067,9 @@ button.import-row{
   --pm-bar-bg:var(--field);
   --pm-head:26px;
   --pm-head-drop:10px;
+  /* Bottom footer mirrors the top bar: the home-indicator inset
+     area, recessed a shade darker, page stopping at its line. */
+  --pm-foot:clamp(18px,var(--safe-b),40px);
 }
 :root[data-theme="light"] .pm-book{
   --pm-bar-bg:var(--field-2);
@@ -3119,7 +3122,21 @@ button.import-row{
    stage layers over the bar background, so a turning leaf
    rising into the bar area paints over bar and line alike. */
 .pm-stage{position:absolute;left:0;right:0;z-index:2;
-  top:var(--pm-bar);bottom:var(--safe-b)}
+  top:var(--pm-bar);bottom:var(--pm-foot)}
+/* Bottom footer, sent to the back like the top bar (z-index 1,
+   under the stage): darker recessed strip closing the book at
+   the page's bottom edge with the same hard hairline, and the
+   page casts its shadow DOWN onto it — darkest at the line,
+   fading down into the footer — mirroring the shadow cast up
+   onto the top bar. The turning leaf (stage, z-index 2+) paints
+   over footer, line and shadow and still reaches the screen's
+   bottom edge mid-swipe; only the system home indicator, above
+   the WebView, stays over the sheet. */
+.pm-book::after{content:"";position:absolute;left:0;right:0;bottom:0;
+  z-index:1;height:var(--pm-foot);pointer-events:none;
+  border-top:1px solid var(--hair);
+  background-color:var(--pm-bar-bg);
+  background-image:linear-gradient(to bottom,var(--pm-bar-shadow),transparent 18px)}
 .pm-spread{position:relative;display:flex;width:100%;height:100%;
   perspective:1500px}
 .pm-slot{position:relative;background:var(--pm-page);overflow:hidden;flex:none}

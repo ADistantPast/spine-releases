@@ -6816,6 +6816,12 @@ function pmSafeInsets() {
    drag/tap Y coords subtract this to land in stage space. */
 function pmStripH() { return Math.max(pmSafeInsets().t, 34) + 2; }
 
+/* Bottom footer height: the home-indicator inset, clamped so the
+   recessed strip always reads (and never swallows the page).
+   Mirrors --pm-foot in CSS; the page stops at its line and a
+   turning bottom corner dips through it to the screen edge. */
+function pmFootH() { return Math.max(18, Math.min(40, pmSafeInsets().b)); }
+
 function pmLayoutBook(anchor) {
   pmCancelTurn();
   const w = innerWidth, h = innerHeight;
@@ -6825,7 +6831,7 @@ function pmLayoutBook(anchor) {
   /* Top: the status bar and its closing divider; the page
      starts below the line. Mirrors --pm-bar. */
   const strip = pmStripH();
-  pmPageH = Math.max(200, h - strip - safe.b);
+  pmPageH = Math.max(200, h - strip - pmFootH());
   const spread = $("pmSpread");
   spread.classList.toggle("pm-single", !pmSpread);
   $("pmBook").classList.toggle("pm-is-spread", pmSpread);
@@ -7003,7 +7009,7 @@ function pmArcOffset(W, H, p, top) {
        bottom inset so the sheet reaches the screen's bottom edge
        mid-swipe instead of lifting short of it — symmetric with
        the top corner rising over the bar. */
-    return Math.max(0, pmSafeInsets().b) * s;
+    return pmFootH() * s;
   }
   const cap = Math.max(0, pmStripH() - 8);
   return -cap * s;
@@ -7036,7 +7042,7 @@ function pmCornerFromDrag(corner, grab, finger, dir, x0, W, H) {
     + (finger.y - grab.y) * 0.5;
   return { x: corner.x - dir * travel,
            y: Math.max(corner.y - upCap,
-                       Math.min(corner.y + Math.max(0, pmSafeInsets().b), y)) };
+                       Math.min(corner.y + pmFootH(), y)) };
 }
 
 /* The turning sheet and where its corner starts. Forward: right page
