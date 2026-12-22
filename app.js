@@ -2241,7 +2241,12 @@ $("playPause").onclick = () => {
   haptic("press");
   /* Reads the intent, not audio.paused: a press while a play() is still in
      flight is "stop", not a second play() stacked on the first. */
-  wantPlaying ? stopPlaying() : startPlaying();
+  /* Intent true but element paused (a play() aborted by the book-mode
+     pause, a source reload, focus loss): the press means play, not
+     stop — otherwise the first press after leaving book mode is eaten
+     toggling a stuck flag and nothing sounds. */
+  if (wantPlaying && audio.paused) startPlaying();
+  else wantPlaying ? stopPlaying() : startPlaying();
 };
 audio.onplay = () => {
   wantPlaying = true;
@@ -6458,6 +6463,11 @@ function pmExitToNormal(silent) {
   $("pmReading").hidden = true;
   $("pmBook").hidden = true;
   pmPaintButton();
+  /* Resync play intent with the element on the way out: narration was
+     paused on entry, and any play() aborted in between must not leave
+     wantPlaying claiming playback over a silent book. */
+  wantPlaying = !audio.paused;
+  syncPlayButton();
   pmKeepAwake(app.classList.contains("reading"));
   const entry = pmEntry;
   pmEntry = null;
@@ -6710,12 +6720,12 @@ function pmSafeInsets() {
 
 /* Fullscreen top height: the darker status bar (status row
    max(safe-t,34) — clock, icons, cover-screen camera — plus
-   10px breathing room) closed by the hairline divider; at rest
+   2px breathing room) closed by the hairline divider; at rest
    the page starts below that line, running head printed on
    the page, while a turning top corner may rise into the bar
    area over it (see pmArcOffset). Mirrors --pm-bar in CSS;
    drag/tap Y coords subtract this to land in stage space. */
-function pmStripH() { return Math.max(pmSafeInsets().t, 34) + 10; }
+function pmStripH() { return Math.max(pmSafeInsets().t, 34) + 2; }
 
 function pmLayoutBook(anchor) {
   pmCancelTurn();
@@ -6767,8 +6777,8 @@ function pmRenderBook(keepPages = false) {
     Math.round(pmWords.length / pmAvgWords()));
   /* Running heads below the divider: chapter over the page
      (single) or the left page (spread); in a spread the right
-     head carries the right page's number instead of a bottom
-     folio, so the number is never printed twice. */
+     head carries the right page's number, and each page
+     also keeps its own bottom folio. */
   const headL = $("pmHeadL"), headR = $("pmHeadR");
   if (headL) {
     const cur = pmPages[pmCur];
@@ -6888,7 +6898,8 @@ function pmArc(W, H, p) {
   return Math.min(W * 0.35, H * 0.21) * Math.sin(Math.PI * p) * (1 - p * p);
 }
 /* Signed Y offset of the held corner from its home corner along
-   the tap arc. A bottom corner bows up into the page as before.
+   the tap arc. A bottom corner rides the bottom edge, dipping through
+   the bottom inset to the screen edge.
    A top corner rises the other way — above the page top, into
    the bar area and over its divider line, so the reflected flap
    crosses the line uncut instead of stopping at it (the bar's
@@ -6897,9 +6908,16 @@ function pmArc(W, H, p) {
    capped 8px short of the screen top: stage space starts at
    the line, so the cap is the bar height less that margin. */
 function pmArcOffset(W, H, p, top) {
-  if (!top) return -pmArc(W, H, p);
+  const s = Math.sin(Math.PI * Math.max(0, Math.min(1, p)));
+  if (!top) {
+    /* Bottom corner stays on the bottom edge, dipping through the
+       bottom inset so the sheet reaches the screen's bottom edge
+       mid-swipe instead of lifting short of it — symmetric with
+       the top corner rising over the bar. */
+    return Math.max(0, pmSafeInsets().b) * s;
+  }
   const cap = Math.max(0, pmStripH() - 8);
-  return -cap * Math.sin(Math.PI * Math.max(0, Math.min(1, p)));
+  return -cap * s;
 }
 function pmCornerFromDrag(corner, grab, finger, dir, x0, W, H) {
   const travel = Math.max(0, Math.min(2 * W, dir * (grab.x - finger.x)));
@@ -6919,10 +6937,17 @@ function pmCornerFromDrag(corner, grab, finger, dir, x0, W, H) {
     return { x: corner.x - dir * travel,
              y: Math.max(-cap, Math.min(downCap, y)) };
   }
-  const rise = Math.min(Math.sqrt(Math.max(0, travel * (2 * W - travel))),
-    H * 0.48, travel * 0.85, (2 * W - travel) * 0.85,
-    Math.max(arc * 0.32, arc * 0.72 - (finger.y - grab.y) * 0.65));
-  return { x: corner.x - dir * travel, y: corner.y - rise };
+  /* Bottom drag: corner rides the bottom edge (dipping through
+     the bottom inset to the screen edge); pulling up lifts it,
+     damped, never past the old rise cap. */
+  const upCap = Math.min(
+    Math.sqrt(Math.max(0, travel * (2 * W - travel))),
+    H * 0.48, travel * 0.85, (2 * W - travel) * 0.85);
+  const y = corner.y + pmArcOffset(W, H, p, false)
+    + (finger.y - grab.y) * 0.5;
+  return { x: corner.x - dir * travel,
+           y: Math.max(corner.y - upCap,
+                       Math.min(corner.y + Math.max(0, pmSafeInsets().b), y)) };
 }
 
 /* The turning sheet and where its corner starts. Forward: right page
@@ -6984,8 +7009,9 @@ function pmBuildLeaf(dir, cornerY) {
 }
 
 /* p is corner travel over the full 2W journey. Without a drag point
-   the corner arcs: a bottom corner lifts toward mid-height and
-   settles; a top corner rises over the bar and settles back to
+   the corner arcs: a bottom corner rides the bottom edge
+   through the bottom inset; a top corner rises over the bar
+   and settles back to
    the line — not a straight hinge sweep either way. */
 function pmLeafProgress(t, p, point) {
   t.p = p;
