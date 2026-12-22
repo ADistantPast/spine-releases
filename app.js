@@ -6708,10 +6708,11 @@ function pmSafeInsets() {
   return { t: px("--safe-t"), b: px("--safe-b") };
 }
 
-/* Fullscreen strip height: status row (max(safe-t,34) — clock,
-   icons, cover-screen camera) plus a 26px row for the chapter
-   head below it. Mirrors --pm-strip in CSS; drag/tap Y coords
-   subtract this to land in stage space. */
+/* Fullscreen top height: status row (max(safe-t,34) — clock,
+   icons, cover-screen camera), the hairline divider under it,
+   then a 26px running-head row below the line. Mirrors
+   --pm-strip + --pm-head in CSS; drag/tap Y coords subtract
+   this to land in stage space. */
 function pmStripH() { return Math.max(pmSafeInsets().t, 34) + 26; }
 
 function pmLayoutBook(anchor) {
@@ -6720,12 +6721,13 @@ function pmLayoutBook(anchor) {
   const safe = pmSafeInsets();
   pmSpread = w >= 680;
   pmPageW = pmSpread ? w / 2 : w;   // no centre spine line to reserve
-  /* Top strip: status row plus the chapter head's own row below
-     it, closed by the hairline divider. Mirrors --pm-strip. */
+  /* Top: status row, hairline divider, running heads below the
+     line. Mirrors --pm-strip + --pm-head. */
   const strip = pmStripH();
   pmPageH = Math.max(200, h - strip - safe.b);
   const spread = $("pmSpread");
   spread.classList.toggle("pm-single", !pmSpread);
+  $("pmBook").classList.toggle("pm-is-spread", pmSpread);
   for (const slot of [$("pmSlotL"), $("pmSlotR")]) {
     slot.style.width = pmPageW + "px";
     slot.style.height = pmPageH + "px";
@@ -6761,14 +6763,20 @@ function pmRenderBook(keepPages = false) {
   const w = pmWords[pmAnchor];
   const total = Math.max(folio(pmPages.length - 1),
     Math.round(pmWords.length / pmAvgWords()));
-  const stripHead = $("pmStripHead");
-  if (stripHead) {
+  /* Running heads below the divider: chapter over the page
+     (single) or the left page (spread); in a spread the right
+     head carries the right page's number instead of a bottom
+     folio, so the number is never printed twice. */
+  const headL = $("pmHeadL"), headR = $("pmHeadR");
+  if (headL) {
     const cur = pmPages[pmCur];
     const cw = cur && pmWords[cur.start];
-    stripHead.textContent = cw && cw.chapStart
+    headL.textContent = cw && cw.chapStart
       ? (book.title || "Spine")
       : (w ? pmChapterName(w.chap).split(/\s+[—–-]\s+/)[0] : "");
   }
+  if (headR) headR.textContent =
+    pmSpread && pmPages[pmCur + 1] ? String(folio(pmCur + 1)) : "";
   $("pmFsWhere").innerHTML =
     `<b>${esc(w ? pmChapterName(w.chap) : "")}</b> · p. ${folio(pmCur)}`
     + (pmSpread && pmPages[pmCur + 1] ? `–${folio(pmCur + 1)}` : "")

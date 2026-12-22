@@ -3036,12 +3036,13 @@ button.import-row{
    is padding protecting that area (Android supplies
    --safe-t/b from native system-bar insets), closed by the same
    1px --hair divider the listening top bar carries, so the two
-   fullscreen modes match. The strip is two rows: the status-bar
-   row (clock, icons, and on the Fold cover screen the centred
-   punch-hole camera), then a 26px row of its own for the centred
-   chapter head — sharing the status row put the chapter title
-   under the camera. When requestFullscreen() succeeds the insets
-   collapse and the status row settles to its 34px minimum. */
+   fullscreen modes match. Below the line sits a 26px running-head
+   row: chapter centred on a single page; in a spread, chapter
+   over the left page and the page number over the right, classic
+   book heads — clear of the Fold cover-screen camera, which
+   shares the status row above the line. When
+   requestFullscreen() succeeds the insets collapse and the status
+   row settles to its 34px minimum. */
 .pm-book{
   position:fixed;inset:0;z-index:60;background:var(--panel);
   overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;
@@ -3050,21 +3051,28 @@ button.import-row{
   --pm-back:var(--pm-page);
   --pm-shade:rgba(0,0,0,.55);
   --pm-shade-soft:rgba(0,0,0,.16);
-  --pm-strip:calc(max(var(--safe-t),34px) + 26px);
+  --pm-strip:max(var(--safe-t),34px);
+  --pm-head:26px;
 }
 :root[data-theme="light"] .pm-book{
   --pm-shade:rgba(60,50,30,.28);
   --pm-shade-soft:rgba(60,50,30,.10)}
-.pm-striphead{position:absolute;left:0;right:0;top:0;z-index:65;
-  height:var(--pm-strip);display:flex;align-items:flex-end;
-  justify-content:center;padding:0 38px 8px;box-sizing:border-box;
-  border-bottom:1px solid var(--hair);
+.pm-strip{position:absolute;left:0;right:0;top:0;z-index:65;
+  height:calc(var(--pm-strip) + var(--pm-head));pointer-events:none}
+.pm-strip::before{content:"";position:absolute;left:0;right:0;
+  top:var(--pm-strip);border-top:1px solid var(--hair)}
+.pm-head{position:absolute;top:var(--pm-strip);height:var(--pm-head);
+  display:flex;align-items:center;justify-content:center;
+  padding:2px 38px 0;box-sizing:border-box;
   font-family:var(--ui);font-size:9.5px;letter-spacing:.18em;
   text-transform:uppercase;color:var(--muted);opacity:.8;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  pointer-events:none}
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pm-head-l{left:0;right:0}
+.pm-head-r{display:none}
+.pm-book.pm-is-spread .pm-head-l{right:50%}
+.pm-book.pm-is-spread .pm-head-r{display:flex;left:50%;right:0}
 .pm-stage{position:absolute;left:0;right:0;
-  top:var(--pm-strip);bottom:var(--safe-b)}
+  top:calc(var(--pm-strip) + var(--pm-head));bottom:var(--safe-b)}
 .pm-spread{position:relative;display:flex;width:100%;height:100%;
   perspective:1500px}
 .pm-slot{position:relative;background:var(--pm-page);overflow:hidden;flex:none}
@@ -3088,8 +3096,8 @@ button.import-row{
 .pm-page .pm-p{margin:0 0 .95em;text-align:justify;hyphens:auto}
 .pm-page .pm-chap-head{margin:6px 0 26px}
 .pm-page .pm-chap-name{font-size:25px}
-/* Per-page running heads retired — the centred strip head above
-   the stage carries the chapter now, one across the spread. */
+/* Per-page running heads retired — the head row below the
+   divider carries chapter (left in a spread) and number (right). */
 .pm-runhead{display:none}
 .pm-runhead span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pm-chapter-page .pm-runhead{display:none}
@@ -3097,6 +3105,8 @@ button.import-row{
   position:absolute;left:0;right:0;bottom:16px;text-align:center;
   font-family:var(--data);font-size:11px;color:var(--muted);
 }
+/* In a spread the number lives in the right running head. */
+.pm-spread:not(.pm-single) .pm-folio{display:none}
 /* Corner peel: front page clipped at the fold, triangular
    flap backside reflected across the diagonal bend axis (see
    pmCurlGeometry). Transform/clip-path/opacity only. */
