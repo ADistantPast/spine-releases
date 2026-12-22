@@ -2977,7 +2977,7 @@ button.import-row{
      touch sequence and stranded readers in 1.1.71) */
   touch-action:pan-y}
 .pm-col{
-  max-width:560px;margin:0 auto;padding:34px 22px 60px;
+  max-width:560px;margin:0 auto;padding:34px 22px 128px;
   font-family:var(--read);font-size:21.5px;line-height:1.9;color:var(--text);
 }
 .pm-p{margin:0 0 1.05em}
@@ -2992,68 +2992,83 @@ button.import-row{
 .pm-chap-rule{width:44px;height:2px;background:var(--accent);
   border-radius:2px;margin:16px auto 0;opacity:.75}
 
-/* lower pill: the transport dock face exactly — --panel, hair, --r-lg,
-   68px, 4px 10px — chapter centred, Fullscreen right, no mini play */
+/* lower pill: compact, centred, auto-width, floating over the column
+   (text scrolls underneath; .pm-col bottom padding keeps the last lines
+   clear). Simulated chapter · page only — no Fullscreen button; tapping
+   the pill itself enters the fullscreen book. Same dock face: --panel,
+   hair border, --r-lg. */
 .pm-barwrap{
-  flex:none;display:flex;justify-content:center;
-  padding:6px 10px max(8px,var(--safe-b,0px));background:var(--field);
+  position:absolute;left:0;right:0;z-index:15;
+  bottom:max(14px,var(--safe-b,0px));
+  display:flex;justify-content:center;pointer-events:none;
+  padding:0 16px;box-sizing:border-box;
 }
 .pm-bar{
-  width:min(680px,100%);height:68px;padding:4px 10px;box-sizing:border-box;
-  display:flex;align-items:center;gap:10px;
+  pointer-events:auto;touch-action:none;
+  width:auto;max-width:calc(100vw - 32px);min-height:48px;
+  padding:10px 22px;box-sizing:border-box;
+  display:flex;align-items:center;justify-content:center;
   background:var(--panel);border:1px solid var(--hair);
-  border-radius:var(--r-lg);
+  border-radius:var(--r-lg);box-shadow:0 12px 32px rgba(0,0,0,.38);
+  cursor:pointer;-webkit-tap-highlight-color:transparent;
 }
-.pm-where{flex:1;min-width:0;text-align:center;color:var(--muted);
+.pm-bar:hover{background:var(--panel-2)}
+.pm-bar:active{color:var(--accent)}
+.pm-bar:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pm-where{min-width:0;text-align:center;color:var(--muted);
   font:500 12.5px var(--ui);letter-spacing:var(--track-ui);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pm-where b{color:var(--text);font-weight:600}
-.pm-pill-btn{
-  touch-action:manipulation;
-  height:42px;padding:0 16px;flex:none;display:inline-flex;align-items:center;
-  gap:8px;border-radius:var(--r-md);border:1px solid transparent;
-  background:transparent;color:var(--text);
-  font:500 12.5px var(--ui);letter-spacing:var(--track-ui);cursor:pointer;
-}
-.pm-pill-btn svg{width:16px;height:16px;color:var(--muted)}
-.pm-pill-btn:hover{background:var(--panel-2)}
-.pm-pill-btn:hover svg{color:var(--accent)}
-.pm-pill-btn:active{color:var(--accent)}
 
 /* gesture hint toasts, fading, never persistent chrome */
 .pm-toast{
-  position:absolute;left:50%;bottom:96px;transform:translate(-50%,8px);
+  position:absolute;left:50%;bottom:84px;max-width:calc(100vw - 24px);box-sizing:border-box;text-align:center;transform:translate(-50%,8px);
   background:var(--panel-2);border:1px solid var(--hair);color:var(--text);
   font:500 13px var(--ui);padding:11px 18px;border-radius:999px;
-  opacity:0;pointer-events:none;transition:.35s ease;z-index:20;
-  white-space:nowrap;box-shadow:0 10px 28px rgba(0,0,0,.35);
+  opacity:0;pointer-events:none;transition:.35s ease;z-index:20;box-shadow:0 10px 28px rgba(0,0,0,.35);
 }
 .pm-toast.show{opacity:1;transform:translate(-50%,0)}
 .pm-toast b{color:var(--accent);font-weight:600}
-.pm-fs-toast{bottom:26px;z-index:70}
+.pm-fs-toast{bottom:calc(26px + var(--safe-b));z-index:70}
 
-/* fullscreen book: just the book, edge to edge, no chrome */
+/* fullscreen book: just the book, edge to edge, no chrome. The page
+   background runs under the status bar, but a protected strip — the
+   same pattern the old reading mode uses (.app.reading .reader's
+   --safe-t margin + hairline, Android supplies --safe-t/b from native
+   system-bar insets) — keeps book text clear of time/wifi/battery.
+   When requestFullscreen() succeeds the insets collapse to zero and
+   the strip goes with them. */
 .pm-book{
   position:fixed;inset:0;z-index:60;background:var(--panel);
   overflow:hidden;touch-action:none;
   --pm-page:var(--panel);
   --pm-shade:rgba(0,0,0,.55);
+  --pm-shade-soft:rgba(0,0,0,.16);
 }
-:root[data-theme="light"] .pm-book{--pm-shade:rgba(60,50,30,.28)}
-.pm-stage{position:absolute;inset:0;perspective:2400px}
-.pm-spread{position:relative;display:flex;width:100%;height:100%}
+:root[data-theme="light"] .pm-book{--pm-shade:rgba(60,50,30,.28);
+  --pm-shade-soft:rgba(60,50,30,.10)}
+.pm-book::before{
+  content:"";position:absolute;left:0;right:0;top:0;
+  height:var(--safe-t);background:var(--pm-page);
+  border-bottom:1px solid var(--hair);z-index:65;pointer-events:none;
+}
+.pm-stage{position:absolute;left:0;right:0;
+  top:var(--safe-t);bottom:var(--safe-b)}
+.pm-spread{position:relative;display:flex;width:100%;height:100%;
+  perspective:1500px}
 .pm-slot{position:relative;background:var(--pm-page);overflow:hidden;flex:none}
+/* No centre line: pages meet cleanly. Only a whisper of inner-edge
+   shading, too soft and wide to read as a divider. */
 .pm-slot.pm-left::after,.pm-slot.pm-right::after{
-  content:"";position:absolute;top:0;bottom:0;width:34px;
+  content:"";position:absolute;top:0;bottom:0;width:22px;
   pointer-events:none;z-index:3;
 }
 .pm-slot.pm-left::after{right:0;
-  background:linear-gradient(to right,transparent,var(--pm-shade))}
+  background:linear-gradient(to right,transparent,var(--pm-shade-soft))}
 .pm-slot.pm-right::after{left:0;
-  background:linear-gradient(to left,transparent,var(--pm-shade))}
+  background:linear-gradient(to left,transparent,var(--pm-shade-soft))}
 .pm-spread.pm-single .pm-slot::after{display:none}
-.pm-spine{width:2px;background:var(--hair);flex:none}
-.pm-spread.pm-single .pm-spine{display:none}
+.pm-spine{display:none}
 .pm-page{
   position:absolute;inset:0;padding:44px 38px 48px;overflow:hidden;
   font-family:var(--read);font-size:18.5px;line-height:1.72;
@@ -3074,24 +3089,56 @@ button.import-row{
   position:absolute;left:0;right:0;bottom:16px;text-align:center;
   font-family:var(--data);font-size:11px;color:var(--muted);
 }
+/* Corner peel: front page clipped at the curved fold, triangular
+   flap backside reflected across the diagonal bend axis (see
+   pmCurlGeometry). Transform/clip-path/opacity only. */
 .pm-turn{
-  position:absolute;top:0;z-index:5;transform-style:preserve-3d;
-  will-change:transform;pointer-events:none;
+  position:absolute;top:0;z-index:6;pointer-events:none;
+  will-change:transform,clip-path;
 }
-.pm-face{
-  position:absolute;inset:0;backface-visibility:hidden;
-  -webkit-backface-visibility:hidden;background:var(--pm-page);
-  overflow:hidden;
-}
-.pm-face.pm-back{transform:rotateY(180deg)}
+.pm-turn.pm-front{background:var(--pm-page);overflow:hidden}
+.pm-turn.pm-back{overflow:hidden;transform-origin:0 0;
+  /* backside paper sits lighter than the printed front */
+  background:linear-gradient(rgba(255,255,255,.20),rgba(255,255,255,.20)),
+    var(--pm-page)}
+.pm-turn .pm-back-inner{position:absolute;inset:0;transform:scaleX(-1);
+  background:var(--pm-page);overflow:hidden;opacity:var(--pm-back-op,1)}
 .pm-sheen{position:absolute;inset:0;pointer-events:none;z-index:4}
-.pm-cast{position:absolute;top:0;z-index:4;pointer-events:none}
+.pm-cast{position:absolute;top:0;z-index:5;pointer-events:none;
+  transform-origin:0 0;will-change:transform,clip-path,opacity}
+.pm-foldlight{position:absolute;z-index:5;pointer-events:none;
+  transform-origin:0 0;will-change:transform,opacity;filter:blur(6px);
+  background:linear-gradient(to bottom,rgba(0,0,0,.34),transparent);
+  /* shadow fades at the fold ends, strongest mid-peel */
+  -webkit-mask-image:linear-gradient(to right,transparent,#000 16%,#000 84%,transparent);
+  mask-image:linear-gradient(to right,transparent,#000 16%,#000 84%,transparent)}
+.pm-crest{position:absolute;z-index:8;pointer-events:none;height:10px;
+  margin-top:-5px;transform-origin:0 50%;will-change:transform,opacity;
+  filter:blur(5px);
+  background:linear-gradient(to right,transparent,
+    rgba(255,255,255,.55),transparent);
+  -webkit-mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent);
+  mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent)}
+/* Bending strips of the curling sheet: clipped bands of the page,
+   rotate3d'd onto the cylinder; faces flip at edge-on. */
+.pm-strip{position:absolute;top:0;z-index:7;pointer-events:none;
+  overflow:hidden;background:var(--pm-page);
+  will-change:transform,clip-path,opacity}
+.pm-strip-face{position:absolute;inset:0;overflow:hidden;
+  background:var(--pm-page)}
+.pm-strip-face.pm-strip-back{
+  background:linear-gradient(rgba(255,255,255,.20),rgba(255,255,255,.20)),
+    var(--pm-page)}
+.pm-strip-face .pm-back-inner{position:absolute;inset:0;
+  transform:scaleX(-1);background:var(--pm-page);overflow:hidden;
+  opacity:var(--pm-back-op,1)}
+.pm-strip-shade{position:absolute;inset:0;pointer-events:none;z-index:4}
 .pm-probe{position:absolute;left:-9999px;top:0;visibility:hidden;
   pointer-events:none}
 
 /* tap-centre minimal pill: chapter · page + Exit, auto-hides */
 .pm-fs-controls{
-  position:absolute;left:50%;bottom:26px;transform:translate(-50%,10px);
+  position:absolute;left:50%;bottom:calc(26px + var(--safe-b));transform:translate(-50%,10px);
   display:flex;align-items:center;gap:6px;z-index:70;max-width:calc(100vw - 24px);
   background:var(--panel);border:1px solid var(--hair);border-radius:999px;
   padding:6px 10px;box-shadow:0 14px 34px rgba(0,0,0,.35);
@@ -3115,13 +3162,87 @@ button.import-row{
 .pm-fs-exit:hover svg{color:var(--accent)}
 
 @media (max-width:660px){
-  .pm-col{font-size:20px;line-height:1.85;padding:26px 20px 48px}
+  .pm-col{font-size:20px;line-height:1.85;padding:26px 20px 116px}
   .pm-page{padding:40px 24px 44px;font-size:17.5px}
   .pm-runhead{left:24px;right:24px}
-  .pm-toast{bottom:92px}
+  .pm-toast{bottom:80px}
 }
 @media (prefers-reduced-motion:reduce){
   .pm-scroll{scroll-behavior:auto}
   .pm-toast,.pm-fs-controls{transition:opacity .2s ease}
 }
 /* ---- end page mode ----------------------------------------------------- */
+
+/* ============================================================ 1.1.73
+   Library drawer polish, from the Fold cover-screen screenshot.
+   Root cause of the broken sort pill and the tall search field was
+   specificity, not the redesign rules: the older #drawerBody rules
+   (#drawerBody .lib-sort{padding:0 0 10px} and friends, written for
+   the pre-redesign select/field) outrank the 1.1.71 .lib-sort/.lib-find
+   rules, so the sort track lost its 3px inset on three sides and
+   gained 10px of dead space underneath, and the search label kept
+   10px of bottom padding inside a 48px flex box. Everything below is
+   stated at #drawerBody specificity so it actually wins. */
+#drawer{--menu-pad:16px}
+#drawer .drawer-head{padding:14px var(--menu-pad)}
+#drawerBody{
+  scrollbar-gutter:auto;scrollbar-width:thin;
+  padding:16px var(--menu-pad) 20px;
+}
+@media (min-width:821px){
+  #drawer{--menu-pad:22px}
+  #drawerBody{padding:18px var(--menu-pad) 24px}
+}
+/* The 12px reserved gutter read as a pale nub clipped by the drawer's
+   rounded corner. A 6px thumb inside the padding instead. */
+.drawer-body::-webkit-scrollbar{width:6px}
+.drawer-body::-webkit-scrollbar-thumb{border-width:1px;border-radius:3px}
+
+/* Search + sort: one height, the segbar's 46px vertical measure, text
+   optically centred, no inherited padding. */
+.drawer-body.lib{gap:12px}
+#drawerBody .lib-find{
+  min-height:46px;height:46px;padding:0 14px;gap:10px;
+}
+#drawerBody .lib-find input{
+  height:100%;padding:0;border:0;background:none;border-radius:0;
+  font-size:13.5px;line-height:1;
+}
+#drawerBody .lib-sort{
+  height:46px;padding:3px;gap:2px;width:100%;
+}
+#drawerBody .lib-sort button{height:100%;padding:0 6px}
+
+/* Series label sits on the card's inner edge, tighter to its card. */
+#libList{gap:18px}
+.series-head{min-height:28px;padding:0 6px;margin-bottom:6px}
+
+/* Book rows: one container, rows separated by an inset hairline, the
+   current book a whisper of accent instead of a lighter slab nested
+   inside the card. */
+.card .lib-row{padding:12px 12px 12px 24px;gap:12px;min-height:0}
+.card > .lib-row + .lib-row{border-top:0}
+.card > .lib-row + .lib-row::before{
+  content:"";position:absolute;top:0;left:24px;right:12px;height:1px;
+  background:var(--hair);pointer-events:none;
+}
+.card .lib-row.on{
+  background:rgba(var(--accent-rgb),.07);
+  box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22);
+}
+:root[data-theme="light"] .card .lib-row.on{
+  box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.30);
+}
+.book.on .row-n{font-weight:600}
+.cover{width:44px;height:44px;font-size:16px}
+.book .row-n,.book .lib-quiet{padding-right:58px}
+.lib-progress{margin-top:8px;background:var(--panel-2)}
+/* Affordances on one baseline with the title's first line. */
+.book-more{top:9px;right:40px;width:28px;height:28px}
+.card .row-drop{top:9px;right:8px;width:28px;height:28px}
+.card .lib-row .grip{left:6px;opacity:.55}
+@media (hover:hover) and (pointer:fine){
+  .card .lib-row .grip{opacity:0}
+  .lib-row:hover .grip,.lib-row:focus-within .grip{opacity:.8}
+}
+.lib-foot{padding:10px 6px 0}
