@@ -3070,6 +3070,11 @@ button.import-row{
   /* Bottom footer mirrors the top bar: the home-indicator inset
      area, recessed a shade darker, page stopping at its line. */
   --pm-foot:clamp(18px,var(--safe-b),40px);
+  /* Paper grain (1.1.87): one subtle tiled fractal-noise tile,
+     shared by the stage overlay and the turning leaf's back so
+     the sheet matches the page it leaves and lands on. */
+  --pm-grain-opacity:.035;
+  --pm-grain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 :root[data-theme="light"] .pm-book{
   --pm-bar-bg:var(--field-2);
@@ -3123,6 +3128,20 @@ button.import-row{
    rising into the bar area paints over bar and line alike. */
 .pm-stage{position:absolute;left:0;right:0;z-index:2;
   top:var(--pm-bar);bottom:var(--pm-foot)}
+
+/* Paper grain over the resting pages: a static tiled-noise layer
+   inside the spread — above the slots (and the clipped front
+   page / destination underneath during a turn) but below the
+   cast shadow and flap (z-index 5/6 in the spread's stacking
+   context; a stage-level overlay would paint over the flap and
+   double its grain), the running heads (z-index 3 in .pm-book,
+   above the whole stage), and controls/toast (z-index 70).
+   Its own layer, not .pm-slot::after — that pseudo-element
+   already carries the inner-edge shading. Pointer-events
+   none, no animation: one tiled background, composited once. */
+.pm-spread::after{content:"";position:absolute;inset:0;z-index:4;
+  pointer-events:none;opacity:var(--pm-grain-opacity);
+  background-image:var(--pm-grain);background-size:180px 180px}
 /* Bottom footer, sent to the back like the top bar (z-index 1,
    under the stage): darker recessed strip closing the book at
    the page's bottom edge with the same hard hairline, and the
@@ -3189,6 +3208,15 @@ button.import-row{
   background:transparent;overflow:hidden;opacity:var(--pm-back-op,1)}
 .pm-back-inner.pm-mirror{transform:scaleX(-1)}
 .pm-back-inner .pm-page{background:transparent}
+
+/* The flap carries the same grain, clipped and transformed with
+   the sheet (including over the top bar / footer), above its
+   sheen to match the stage grain sitting over the front sheen.
+   Removed with the leaf on completion, when the landed page is
+   covered by the stage grain instead — never doubled. */
+.pm-turn.pm-back::after{content:"";position:absolute;inset:0;
+  z-index:5;pointer-events:none;opacity:var(--pm-grain-opacity);
+  background-image:var(--pm-grain);background-size:180px 180px}
 .pm-sheen{position:absolute;inset:0;pointer-events:none;z-index:4}
 .pm-foldlight{position:absolute;z-index:5;pointer-events:none;
   transform-origin:0 0;will-change:transform,opacity;filter:blur(5px);pointer-events:none;

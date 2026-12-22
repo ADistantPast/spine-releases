@@ -454,9 +454,9 @@ when native code did not change.
 
 ### Current state (2026-12-21) — update this when it changes
 
-- Latest stable release: **1.1.86** (Android interface-only update; the APK
+- Latest stable release: **1.1.87** (Android interface-only update; the APK
   remains 1.1.64). Previews 1.1.65 (code 84) and 1.1.66 (code 85) exist as
-  pre-releases, so the next version is **1.1.87** and the next Android
+  pre-releases, so the next version is **1.1.88** and the next Android
   `versionCode` is **86**.
 - The 1.1.67 sync-orb toolbar layout change, the 1.1.68 top-bar
   right-padding fix, the 1.1.69 vertical segbar padding fix, the
@@ -521,11 +521,16 @@ when native code did not change.
   entered reading the instant the third finger landed was removed, so
   the multi-finger ladder fires exactly once on lift for the max
   finger count in the mode the gesture started in: listening
-  two->reading, three->fullscreen, no double-fire) are published for Android
+  two->reading, three->fullscreen, no double-fire), and the
+  1.1.87 paper grain (a subtle 3.5% tiled fractal-noise overlay,
+  180px SVG tile, pointer-events none, over the fullscreen book
+  pages inside the spread and on the turning leaf's back face so
+  the sheet matches at rest and mid-turn; heads, controls and
+  toast stay above it) are published for Android
   (interface zips built from the 1.1.64 APK interface); all but the
   segbar rule and the Bluetooth button — which exist only in the
   Android interface copy — are also in this repo's web reader
-  (`shelf.js`/`sw.js` at 1.1.86). None has
+  (`shelf.js`/`sw.js` at 1.1.87). None has
   been applied to the desktop interface copy, and none of these releases
   carries a desktop zip, so Windows sees no interface change in them.
 - Android Auto does not list Spine: the APK has a media session but no car
