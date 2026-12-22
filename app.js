@@ -357,7 +357,7 @@ $("btnImport").onclick = () => {
 async function loadBook(id, startAt = "last") {
   const b = await api(`/api/book/${id}`);
   if (b.error) return toast(b.error);
-  if (pmMode !== "normal") pmExitToNormal(true);   // a new book opens in the normal reader
+  if (pmMode !== "normal" || pmFullscreen) pmExitToNormal(true);   // a new book opens in the normal reader
   book = b;
   $("placePins").replaceChildren();
   $("placePicker").hidden = true;
@@ -2206,6 +2206,7 @@ let reloading = false;
 function syncPlayButton() {
   // innerHTML, not textContent: these are drawings now, not characters.
   $("playPause").innerHTML = wantPlaying ? PAUSE_ICON : PLAY_ICON;
+  if (typeof pmPaintListenPill === "function") pmPaintListenPill();
 }
 
 function startPlaying() {
@@ -6122,7 +6123,7 @@ function readingHint(msg) {
 }
 
 function toggleReading(on) {
-  if (pmMode !== "normal") return;   // page mode owns the gestures now
+  if (pmMode !== "normal" || pmFullscreen) return;   // page mode owns the gestures now
   const app = $("app");
   const want = on === undefined ? !app.classList.contains("reading") : !!on;
   app.classList.toggle("reading", want);
@@ -6180,16 +6181,25 @@ $("title").addEventListener("click", () => {
 
 /* ---- page mode: reading (webtoon) + fullscreen book --------------------
  *
- * Three states, one book. Normal is the listening reader, untouched.
+ * Two independent booleans, four states (1.1.88, Axel's model):
+ * bookMode (reading/book vs listening transcript) and fullscreenMode.
+ *   listening            book off, fullscreen off — normal reader
+ *   listening fullscreen book off, fullscreen on  — transcript fills
+ *                        the screen, chrome hidden, narration and the
+ *                        word tracker keep running, minimal pill
+ *   reading              book on,  fullscreen off — webtoon column
+ *   fullscreen book      book on,  fullscreen on  — pure book spread
+ * A two-finger tap toggles bookMode ONLY; a three-finger tap toggles
+ * fullscreenMode ONLY. They are different gestures, never both: the
+ * classifier fires exactly once, on the last lift, for the maximum
+ * fingers seen, against the booleans snapshotted when the gesture
+ * started. The book button toggles bookMode keeping fullscreen; the
+ * reading pill tap turns fullscreen on.
  * Reading pauses narration and anchors to the current word; the column is
  * a windowed continuous scroll in uniform ink — no tracker, no dimmed
- * read/unread, no tap-a-word-to-seek. Fullscreen from reading is just the
+ * read/unread, no tap-a-word-to-seek. Fullscreen book is just the
  * book: a spread wide/unfolded, a single page narrow, leaf page turns,
- * running heads and folios, no chrome. Gestures are symmetric: in
- * reading, two fingers go back and three fingers (or a tap on the
- * chapter/page pill) enter fullscreen; in fullscreen, two or three
- * fingers leave. The book button and the tap-centre
- * pill are the visible exits. Position syncs by timestamp (1.1.84):
+ * running heads and folios, no chrome. Position syncs by timestamp (1.1.84):
  * a settled page turn commits the first word of the left page (spread)
  * or the page (single) — its timestamp becomes the saved/synced resume
  * position and the paused audio seeks there, so desktop (no reading
@@ -6211,6 +6221,8 @@ $("title").addEventListener("click", () => {
  * word and viewport are unchanged. frame() idles in reading/book.
  * (Design: spine-page-mode/DESIGN.md + mock.html, 2026-12-21.) */
 
+let pmBookMode = false;        // boolean 1: reading/book vs listening
+let pmFullscreen = false;      // boolean 2: fullscreen vs windowed
 let pmAnchor = 0;              // reading position, a word index
 let pmWords = null;            // flat [{t,s,e,seg,paraStart,chap,chapStart}]
 let pmWordsSegs = null;        // the segs array pmWords was built from
@@ -6349,7 +6361,7 @@ function pmKeepAwake(on) {
 function pmPaintButton() {
   const b = $("btnBookMode");
   if (!b) return;
-  const on = pmMode !== "normal";
+  const on = pmBookMode;
   b.classList.toggle("on", on);
   b.setAttribute("aria-pressed", String(on));
   b.title = on ? "Back to listening" : "Reading mode";
@@ -6375,6 +6387,8 @@ function pmEnterReading() {
   if (pmMode === "book") pmExitImmersive();
   if (pmMode === "normal") pmCaptureEntry();
   pmMode = "reading";
+  pmBookMode = true; pmFullscreen = false;
+  pmPaintListenFs();
   pmBuildWords();
   pmAnchor = Math.max(0, Math.min(pmAnchor, pmWords.length - 1));
   const app = $("app");
@@ -6390,7 +6404,7 @@ function pmEnterReading() {
   if (pmEntry) { pmEntry.readAnchor = pmAnchor; pmEntry.readAt = Date.now(); }
   pmPaintWhere();
   pmHint($("pmToast"), "spine.pm.gestures",
-         "<b>Two fingers</b> back · <b>three fingers</b> or tap the pill for fullscreen");
+         "<b>Two fingers</b> listening · <b>three fingers</b> fullscreen");
 }
 
 /* Best-effort immersive: requestFullscreen hides the status bar where
@@ -6426,6 +6440,8 @@ function pmEnterBook() {
     pmBuildWords();
     pmAnchor = Math.max(0, Math.min(pmAnchor, pmWords.length - 1));
     pmMode = "book";
+    pmBookMode = true; pmFullscreen = true;
+    pmPaintListenFs();
     const app = $("app");
     app.classList.add("pm-reading", "pm-book");
     $("pmReading").hidden = true;
@@ -6436,7 +6452,7 @@ function pmEnterBook() {
     pmLayoutBook(pmAnchor);
     pmRequestImmersive();
     pmHint($("pmFsToast"), "spine.pm.three",
-           "<b>Two or three fingers</b>&nbsp;to leave fullscreen");
+           "<b>Three fingers</b>&nbsp;reading · <b>two fingers</b>&nbsp;listening fullscreen");
   } catch (err) {
     /* Never leave the app half-entered: a pagination throw on real-book
        data used to strand pmMode="book" over a hidden reading column,
@@ -6444,6 +6460,8 @@ function pmEnterBook() {
        book button. Fall back to the reading column and say so. */
     console.error("[page-mode] fullscreen entry failed", err);
     pmMode = was === "normal" ? "normal" : "reading";
+    pmBookMode = pmMode !== "normal"; pmFullscreen = false;
+    pmPaintListenFs();
     const app = $("app");
     app.classList.remove("pm-book");
     $("pmBook").hidden = true;
@@ -6527,11 +6545,12 @@ function pmCommitPage() {
   if (page) pmCommitWord(page.start);
 }
 
-function pmExitToNormal(silent) {
-  if (pmMode === "normal") return;
+function pmExitToNormal(silent, keepFs) {
+  if (pmMode === "normal") { if (!keepFs) pmSetListenFs(false); return; }
   const wasMode = pmMode;
-  pmExitImmersive();
+  if (!keepFs) pmExitImmersive();
   pmMode = "normal";
+  pmBookMode = false; pmFullscreen = !!keepFs && !silent;
   pmCancelTurn();
   pmHideHints();
   pmHideFsControls();
@@ -6539,6 +6558,7 @@ function pmExitToNormal(silent) {
   app.classList.remove("pm-reading", "pm-book");
   $("pmReading").hidden = true;
   $("pmBook").hidden = true;
+  pmPaintListenFs();
   pmPaintButton();
   /* Resync play intent with the element on the way out: narration was
      paused on entry, and any play() aborted in between must not leave
@@ -6578,6 +6598,70 @@ function pmExitToNormal(silent) {
     snapToPlayhead("instant");
   }
   positionJump();
+}
+
+/* -- listening fullscreen: book off, fullscreen on ---------------------
+ * The transcript fills the screen; bar and transport hide, narration
+ * and the tracker keep running (pmMode stays "normal", so frame(),
+ * follow-scroll and tap-to-seek are untouched). A minimal pill —
+ * play/pause, chapter · clock, exit — fades to a whisper when idle
+ * and comes back on tap; it never fully disappears, so the controls
+ * are always one tap away. The reader keeps a protected top strip
+ * for the status bar / camera. */
+let pmListenTimer = null;
+function pmPaintListenFs() {
+  const on = !pmBookMode && pmFullscreen && pmMode === "normal";
+  const app = $("app");
+  if (app) app.classList.toggle("pm-listen-fs", on);
+  const el = $("pmListenFs");
+  if (el) el.hidden = !on;
+  if (on) pmPaintListenPill();
+}
+function pmPaintListenPill() {
+  const b = $("pmListenPlay"), w = $("pmListenWhere");
+  if (b) b.innerHTML = (typeof wantPlaying !== "undefined" && wantPlaying)
+    ? PAUSE_ICON : PLAY_ICON;
+  if (w && book) {
+    const ch = (book.chapters || [])[chapterAt(audio.currentTime)];
+    const name = (ch && ch.name) || book.title || "";
+    w.textContent = name;
+  }
+}
+function pmWakeListenPill() {
+  const el = $("pmListenFs");
+  if (!el) return;
+  el.classList.remove("idle");
+  pmPaintListenPill();
+  clearTimeout(pmListenTimer);
+  pmListenTimer = setTimeout(() => el.classList.add("idle"), 3500);
+}
+function pmSetListenFs(on) {
+  if (pmBookMode) return;
+  pmFullscreen = !!on;
+  if (on) { closeDrawer(); pmRequestImmersive(); }
+  else pmExitImmersive();
+  pmPaintListenFs();
+  if (on) {
+    pmWakeListenPill();
+    pmHint($("pmListenToast"), "spine.pm.listenfs",
+           "<b>Two fingers</b> book · <b>three fingers</b> exit fullscreen");
+    /* Chrome leaving changes the reader height; keep the lit word
+       where follow had it instead of letting it jump. */
+    if (follow) requestAnimationFrame(() =>
+      scrollToTime(audio.currentTime, "instant"));
+  }
+}
+/* The two boolean setters every entry point goes through. Each one
+   flips its own boolean and leaves the other exactly as it was. */
+function pmSetBookMode(on) {
+  if (!!on === pmBookMode) return;
+  if (on) { pmFullscreen ? pmEnterBook() : pmEnterReading(); }
+  else pmExitToNormal(false, pmFullscreen);
+}
+function pmSetFullscreen(on) {
+  if (!!on === pmFullscreen) return;
+  if (pmBookMode) { on ? pmEnterBook() : pmEnterReading(); }
+  else pmSetListenFs(on);
 }
 
 /* A drawer/search/note jump while reading moves the reading anchor, not
@@ -7341,13 +7425,13 @@ function pmHideFsControls() {
   clearTimeout(pmFsTimer);
   $("pmFsControls").classList.remove("show");
 }
-$("pmExitFs").onclick = () => { pmHideFsControls(); pmEnterReading(); };
+$("pmExitFs").onclick = () => { pmHideFsControls(); pmSetFullscreen(false); };
 let pmFsTapAt = 0;
 const pmFsGo = () => {
   const now = performance.now();
   if (now - pmFsTapAt < 600) return;   // pointerup + click are one tap
   pmFsTapAt = now;
-  pmEnterBook();
+  pmSetFullscreen(true);
 };
 /* The pill itself is the fullscreen entry — no button inside it. A tap
    is one pointer, short and still: a scroll/drag starting on the pill
@@ -7387,13 +7471,16 @@ $("pmPill").addEventListener("click", () => {
   if (performance.now() < pmPillSuppressUntil) return;
   pmFsGo();   // mouse + keyboard; deduped against touch pointerup
 });
-$("btnBookMode").onclick = () =>
-  pmMode === "normal" ? pmEnterReading() : pmExitToNormal();
+$("btnBookMode").onclick = () => pmSetBookMode(!pmBookMode);
+$("pmListenPlay").onclick = () => { pmWakeListenPill(); $("playPause").click(); };
+$("pmListenExit").onclick = () => pmSetFullscreen(false);
+$("pmListenFs").addEventListener("pointerdown", pmWakeListenPill);
 
 /* -- multi-finger taps ------------------------------------------------------
- * Listening: two fingers into reading, three straight to fullscreen.
- * Reading: two fingers back, three fingers fullscreen. Fullscreen: two
- * or three fingers leave. One ladder, climbed and descended by count.
+ * Two booleans, two gestures: two fingers toggle book mode, three
+ * fingers toggle fullscreen. Nothing else. A three-finger tap is not
+ * a two-finger tap plus one — max fingers seen decides, once, on the
+ * last lift.
  *
  * 1.1.71 shipped a classifier that could almost never fire on a real
  * touchscreen: it required one touchstart *event* per finger
@@ -7421,11 +7508,12 @@ function pmClassifyTap(g) {
   if (g.end - g.start > 800) return 0;
   return g.max;
 }
-/* Pure state x count -> destination, exported for harness tests. */
-function pmGestureAction(mode, n) {
-  if (mode === "normal") return n === 2 ? "reading" : n === 3 ? "book" : null;
-  if (mode === "reading") return n === 2 ? "normal" : n === 3 ? "book" : null;
-  if (mode === "book") return (n === 2 || n === 3) ? "reading" : null;
+/* Pure booleans x count -> next booleans, exported for harness tests.
+   Two fingers flip book only; three flip fullscreen only. */
+function pmGestureAction(state, n) {
+  if (!state) return null;
+  if (n === 2) return { book: !state.book, fullscreen: state.fullscreen };
+  if (n === 3) return { book: state.book, fullscreen: !state.fullscreen };
   return null;
 }
 let pmTap = null;
@@ -7436,19 +7524,23 @@ function pmTapFinish(cancelled) {
   g.end = performance.now();
   const n = pmClassifyTap(g);
   if (!n) return;
-  /* Symmetric and forgiving, one ladder: listening two->reading,
-     three->fullscreen; reading two->back, three->fullscreen;
-     fullscreen either count leaves to reading, never a trap.
-     n is the max fingers seen, so one finger lifting early cannot
-     turn a three-finger tap into a two-finger one. */
-  const dest = pmGestureAction(g.mode, n);
+  /* n is the max fingers seen, so one finger lifting early cannot
+     turn a three-finger tap into a two-finger one, and the third
+     finger landing cannot fire the two-finger toggle on its way in:
+     exactly one boolean flips, decided by the snapshot taken when
+     the gesture started. */
+  const dest = pmGestureAction(g.state, n);
   if (!dest) return;
-  pmLearned(g.mode === "book" ? "spine.pm.three" : "spine.pm.gestures");
-  if (dest === "reading") {
-    if (g.mode === "book") pmHideFsControls();
-    pmEnterReading();
-  } else if (dest === "book") pmEnterBook();
-  else pmExitToNormal();
+  pmLearned("spine.pm.gestures");
+  pmLearned("spine.pm.three");
+  pmLearned("spine.pm.listenfs");
+  if (dest.book !== g.state.book) {
+    if (g.state.book && g.state.fullscreen) pmHideFsControls();
+    pmSetBookMode(dest.book);
+  } else {
+    if (g.state.book && g.state.fullscreen) pmHideFsControls();
+    pmSetFullscreen(dest.fullscreen);
+  }
 }
 addEventListener("touchstart", e => {
   /* Listening view: the gesture lives on the transcript only, so
@@ -7472,7 +7564,8 @@ addEventListener("touchstart", e => {
      last finger lifts — never by a mode some other handler moved
      us into mid-gesture. */
   if (!pmTap) pmTap = { max: 0, start: now, land: [], pts: new Map(),
-                        moved: false, end: 0, mode: pmMode };
+                        moved: false, end: 0, mode: pmMode,
+                        state: { book: pmBookMode, fullscreen: pmFullscreen } };
   pmTap.max = Math.max(pmTap.max, e.touches.length);
   for (const t of e.touches) {
     if (!pmTap.pts.has(t.identifier)) {
@@ -7506,7 +7599,12 @@ addEventListener("touchcancel", e => {
 /* Keys: capture phase, so page mode answers before the transport keys
    (space must turn a page here, not resume narration). */
 document.addEventListener("keydown", e => {
-  if (pmMode === "normal") return;
+  if (pmMode === "normal") {
+    if (pmFullscreen && e.key === "Escape") {
+      e.preventDefault(); e.stopPropagation(); pmSetFullscreen(false);
+    }
+    return;
+  }
   const typing = /INPUT|TEXTAREA/.test(e.target.tagName)
     || e.target.isContentEditable;
   if (typing) return;
@@ -7517,12 +7615,12 @@ document.addEventListener("keydown", e => {
       e.preventDefault(); e.stopPropagation(); pmTurn(-1);
     } else if (e.key === "Escape") {
       e.preventDefault(); e.stopPropagation();
-      pmHideFsControls(); pmEnterReading();
+      pmHideFsControls(); pmSetFullscreen(false);
     }
   } else if (e.key === "Escape"
              && !$("drawer").classList.contains("open")) {
     e.preventDefault(); e.stopPropagation();
-    pmExitToNormal();
+    pmSetBookMode(false);
   } else if (e.key === " ") {
     e.preventDefault(); e.stopPropagation();
     $("pmScroll").scrollBy({ top: $("pmScroll").clientHeight * 0.85,
@@ -7534,7 +7632,11 @@ document.addEventListener("keydown", e => {
    Position is a word index, so place is never lost. Mid-turn, the turn
    is cancelled and we land on the spread containing the anchor. */
 addEventListener("resize", () => {
-  if (pmMode === "normal") return;
+  if (pmMode === "normal") {
+    if (pmFullscreen && follow)
+      requestAnimationFrame(() => scrollToTime(audio.currentTime, "instant"));
+    return;
+  }
   clearTimeout(pmResizeTimer);
   pmResizeTimer = setTimeout(() => {
     if (pmMode === "book") pmLayoutBook(pmAnchor);
@@ -7559,11 +7661,13 @@ function pmPaintGlasses(button, status) {
 pmPaintButton();
 window.SpinePageMode = {
   enter: pmEnterReading, fullscreen: pmEnterBook, exit: pmExitToNormal,
+  setBookMode: pmSetBookMode, setFullscreen: pmSetFullscreen,
   turn: pmTurn, commitPage: pmCommitPage, classifyTap: pmClassifyTap, gestureAction: pmGestureAction,
   curlGeometry: pmCurlGeometry, cornerFromDrag: pmCornerFromDrag,
   snapMs: () => 0, // live DOM text, no snapshot
   shadeAt: pmShadeAt,
-  state: () => ({ mode: pmMode, anchor: pmAnchor,
+  state: () => ({ mode: pmMode, book: pmBookMode, fullscreen: pmFullscreen,
+                  anchor: pmAnchor,
                   pages: pmPages.map(p => ({ ...p })), cur: pmCur,
                   spread: pmSpread, readFrom: pmReadFrom, readTo: pmReadTo,
                   words: pmWords ? pmWords.length : 0 }),

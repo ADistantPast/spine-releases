@@ -148,6 +148,18 @@
       </div>
     </section>
 
+    <!-- Listening fullscreen (book off, fullscreen on): minimal pill -->
+    <div class="pm-listen-fs" id="pmListenFs" hidden>
+      <div class="pm-toast" id="pmListenToast"></div>
+      <div class="pm-listen-pill">
+        <button class="pm-listen-play" type="button" id="pmListenPlay"
+                title="Play or pause" aria-label="Play or pause"></button>
+        <span class="pm-listen-where" id="pmListenWhere"></span>
+        <button class="pm-listen-exit" type="button" id="pmListenExit"
+                title="Exit fullscreen" aria-label="Exit fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5H3m18-5v5h-5m0 8v5h5M3 16h5v5"/></svg></button>
+      </div>
+    </div>
+
     <footer class="transport" id="transport" data-view="controls" hidden>
       <div class="dock-stack">
       <div class="dock-face dock-controls" data-card="controls" aria-label="Playback controls">

@@ -3044,6 +3044,41 @@ h1[contenteditable="true"]{border-bottom-color:var(--accent);outline:none}
 .pm-toast.show{opacity:1;transform:translate(-50%,0)}
 .pm-toast b{color:var(--accent);font-weight:600}
 .pm-fs-toast{bottom:calc(26px + var(--safe-b));z-index:70}
+/* Listening fullscreen (1.1.88): book off, fullscreen on. Chrome
+   hides, the transcript fills the screen under a protected status
+   strip, tracker keeps running. Minimal pill fades when idle but
+   never vanishes — controls stay one tap away. */
+.app.pm-listen-fs .bar,.app.pm-listen-fs .lyric{display:none}
+#app.pm-listen-fs #transport{display:none!important}
+.app.pm-listen-fs .reader{
+  padding-top:calc(max(var(--safe-t),34px) + 18px);
+  padding-bottom:calc(96px + var(--safe-b));
+}
+.app.pm-listen-fs .page{padding-top:12px}
+.pm-listen-fs{position:fixed;left:0;right:0;z-index:40;
+  bottom:max(14px,var(--safe-b,0px));
+  display:flex;justify-content:center;pointer-events:none;
+  padding:0 16px;box-sizing:border-box;transition:opacity .4s ease}
+.pm-listen-fs[hidden]{display:none!important}
+.pm-listen-fs.idle{opacity:.32}
+.pm-listen-fs .pm-toast{bottom:72px}
+.pm-listen-pill{pointer-events:auto;display:flex;align-items:center;gap:6px;
+  max-width:calc(100vw - 32px);min-height:52px;padding:6px 10px 6px 6px;
+  box-sizing:border-box;background:var(--panel);border:1px solid var(--hair);
+  border-radius:999px;box-shadow:0 12px 32px rgba(0,0,0,.38)}
+.pm-listen-play{flex:none;width:44px;height:44px;border:0;border-radius:50%;
+  background:#2f6fe0;color:#fff;display:flex;align-items:center;justify-content:center;
+  cursor:pointer;-webkit-tap-highlight-color:transparent}
+.pm-listen-play svg{width:18px;height:18px}
+.pm-listen-where{min-width:0;color:var(--muted);font:500 12.5px var(--ui);
+  letter-spacing:var(--track-ui);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;padding:0 4px}
+.pm-listen-exit{flex:none;width:40px;height:40px;border:0;border-radius:50%;
+  background:transparent;color:var(--muted);display:flex;align-items:center;
+  justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.pm-listen-exit:hover{background:var(--panel-2);color:var(--text)}
+.pm-listen-exit svg{width:17px;height:17px}
+
 
 /* fullscreen book: just the book, edge to edge, no chrome. The
    status area is a bar a shade darker than the page — recessed
