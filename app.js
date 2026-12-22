@@ -6739,12 +6739,19 @@ function pmLayoutBook(anchor) {
   pmRenderBook();
 }
 
-function pmRenderBook() {
+function pmRenderBook(keepPages = false) {
   const folio = i => pmSeq0 + i;
-  $("pmSlotL").innerHTML = pmSpread
-    ? pmPageHTML(pmPages[pmCur], folio(pmCur)) : "";
-  const right = pmSpread ? pmCur + 1 : pmCur;
-  $("pmSlotR").innerHTML = pmPageHTML(pmPages[right], folio(right));
+  if (!keepPages) {
+    $("pmSlotL").innerHTML = pmSpread
+      ? pmPageHTML(pmPages[pmCur], folio(pmCur)) : "";
+    const right = pmSpread ? pmCur + 1 : pmCur;
+    $("pmSlotR").innerHTML = pmPageHTML(pmPages[right], folio(right));
+  } else {
+    for (const [id, idx] of [["pmSlotL", pmCur], ["pmSlotR", pmCur + Number(pmSpread)]]) {
+      const el = $(id).querySelector(".pm-folio");
+      if (el && el.textContent !== String(folio(idx))) el.textContent = folio(idx);
+    }
+  }
   if (pmPages[pmCur]) pmAnchor = pmPages[pmCur].start;
   const w = pmWords[pmAnchor];
   const total = Math.max(folio(pmPages.length - 1),
@@ -6765,43 +6772,30 @@ function pmRenderBook() {
 
 /* -- the leaf turn -------------------------------------------------------- */
 
-function pmCancelTurn() {
-  if (pmDrag) { pmDrag.els.forEach(el => el.remove()); pmDrag = null; }
-  pmTurning = false;
-  $("pmSpread").querySelectorAll(".pm-turn,.pm-cast,.pm-foldlight,.pm-crest,.pm-gl")
-    .forEach(el => el.remove());
+let pmActiveLeaf = null, pmTurnEpoch = 0;
+function pmClearLeaf(t, complete) {
+  if (!t) return;
+  t.front.style.clipPath = "";
+  t.sheens[0].remove();
+  if (complete) {
+    t.front.remove();
+    if (t.opposite) t.opposite.replaceChildren(t.back.querySelector(".pm-page"));
+  } else t.under.remove();
+  t.els.forEach(el => el.remove());
+  pmActiveLeaf = null;
 }
 
-/* Corner peel, Apple Books style — the corner lifts diagonally and
-   the flap is the triangular corner region, as in the reference.
+function pmCancelTurn() {
+  pmTurnEpoch++;
+  pmClearLeaf(pmActiveLeaf, false);
+  pmDrag = null;
+  pmTurning = false;
+  pmPtr = null;
+  const spread = $("pmSpread");
+  spread.style.transition = "";
+  spread.style.opacity = "";
+}
 
-   Why this shape (2026-12-21, after studying other people's code):
-   the previous build wrapped the sheet around a constant-radius
-   cylinder along the diagonal fold axis, rendered as DOM strips.
-   A real corner peel is conical — bend radius tapers to nothing
-   where the fold meets the page edges — so a constant cylinder
-   only ever covered a narrow band along the fold plus a small
-   back-plane triangle near the tip. The rest of the flap triangle
-   was uncovered: the next page showed through and the flap read
-   translucent/ghostly, with a hard wedge at the edge. Debug
-   renders (solid-colour faces) proved the coverage gap.
-
-   Existing implementations avoid this by construction. turn.js
-   (non-commercial BSD, read for understanding only) and StPageFlip
-   (MIT) keep the sheet as ONE opaque reflected flap — fold line is
-   the perpendicular bisector of corner -> held point, flap material
-   mirrored across it — and fake the bend with lighting gradients
-   and a soft shadow. WebGL curl shaders (e.g. Timace UI page-curl,
-   ittybitty page-curl, MIT) classify every pixel (flat front /
-   cylinder band / turned-over back / revealed) so coverage is
-   complete by construction; their shading is the part worth
-   borrowing: front darkens toward the fold, back is paper with
-   print faintly through it (~0.1), brightest at the crest where
-   it faces the light, shadow decaying exponentially past the
-   fold onto the revealed page. Radius there is small (~36px) and
-   grows with pull; the held corner sweeps in an arc toward
-   mid-height. No code copied; principles reimplemented for DOM
-   text, which stays crisp (no rasterised texture). */
 function pmShadeAt(phi, lift) {
   /* Lighting across the bend as a function of tangent angle, kept
      for the harness: front darkens turning away, crest lightens,
@@ -6820,8 +6814,8 @@ function pmClipHalfPlane(poly, mx, my, ux, uy, keepPositive) {
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i], b = poly[(i + 1) % poly.length];
     const da = side(a), db = side(b);
-    const ina = keepPositive ? da >= -0.01 : da <= 0.01;
-    const inb = keepPositive ? db >= -0.01 : db <= 0.01;
+    const ina = keepPositive ? da >= 0 : da <= 0;
+    const inb = keepPositive ? db >= 0 : db <= 0;
     if (ina) out.push(a);
     if (ina !== inb) {
       const k = da / (da - db);
@@ -6850,42 +6844,18 @@ function pmCurlGeometry(cx, cy, dx, dy, x0, w, h, bend) {
      reference composition. */
   const qc = len / 2;
   const mx = cx + ux * qc, my = cy + uy * qc;
-  /* Bow the fold edge toward the corner mid-fold: a real sheet's
-     fold silhouette curves (conical bend), a straight diagonal
-     reads as a rigid triangle. Front and flap share the same
-     bowed edge so they meet exactly with no gap. */
-  const bowPoly = (poly, amt) => {
-    if (!amt || poly.length < 2) return poly;
-    const out = [];
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i], b = poly[(i + 1) % poly.length];
-      out.push(a);
-      const da = Math.abs((a[0] - mx) * ux + (a[1] - my) * uy);
-      const db = Math.abs((b[0] - mx) * ux + (b[1] - my) * uy);
-      if (da < 1.5 && db < 1.5) {
-        for (let k = 1; k < 10; k++) {
-          const t = k / 10, off = amt * Math.sin(Math.PI * t);
-          out.push([a[0] + (b[0] - a[0]) * t - ux * off,
-                    a[1] + (b[1] - a[1]) * t - uy * off]);
-        }
-      }
-    }
-    return out;
-  };
-  const bow = Math.min(20, w * 0.05) * Math.min(1, bend);
-  const front = bowPoly(pmClipHalfPlane(rect, mx, my, ux, uy, true), bow);
-  /* Flap bow is negated in material coords: reflection reverses
-     it, so the two fold boundaries meet instead of sitting
-     2*bow apart (Astra review, verified 39px at mid-turn). */
-  const flap = bowPoly(pmClipHalfPlane(rect, mx, my, ux, uy, false), -bow);
+  // Keep a shared crease. Only the reflected side can cover the
+  // stationary page, so no double clipping or subpixel gaps in the ink.
+  const front = pmClipHalfPlane(rect, mx, my, ux, uy, true);
+  const flap = pmClipHalfPlane(rect, mx, my, ux, uy, false);
   /* Reflection across the fold line: A = I - 2uu^T, b = 2(m.u)u;
      element at left:x0, transform-origin 0 0. */
   const a = 1 - 2 * ux * ux, bq = -2 * ux * uy, d = 1 - 2 * uy * uy;
   const mdotu = mx * ux + my * uy;
   const bx = 2 * mdotu * ux, by = 2 * mdotu * uy;
   const tx = bx - x0 + a * x0, ty = by + bq * x0;
-  const onLine = pmClipHalfPlane(rect, mx, my, ux, uy, true)
-    .filter(p => Math.abs((p[0] - mx) * ux + (p[1] - my) * uy) < 1.5);
+  const onLine = front
+    .filter(p => Math.abs((p[0] - mx) * ux + (p[1] - my) * uy) < 0.0001);
   const fold = onLine.length >= 2
     ? [onLine[0], onLine[onLine.length - 1]] : null;
   return { front, flap, radius: R, qc, fold, mx, my, ux, uy, lift,
@@ -6895,449 +6865,19 @@ const pmPolyCSS = (poly, x0) => poly.length
   ? `polygon(${poly.map(p => `${(p[0] - x0).toFixed(1)}px ${p[1].toFixed(1)}px`).join(",")})`
   : "polygon(0 0,0 0,0 0)";
 
-/* Flap clip as a path with the corner tip rounded: a real sheet's
-   tip softens in the bend, a polygon point reads as a sharp kite.
-   The corner vertex is replaced by a quadratic curve between
-   points 20px along its two edges. */
-const pmFlapCSS = (poly, x0, corner) => {
-  if (!poly.length) return "polygon(0 0,0 0,0 0)";
-  const n = poly.length;
-  let ci = -1;
-  for (let i = 0; i < n; i++)
-    if (Math.hypot(poly[i][0] - corner.x, poly[i][1] - corner.y) < 1.5) ci = i;
-  if (ci < 0) return pmPolyCSS(poly, x0);
-  const toward = (p, q, d) => {
-    const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
-    const k = Math.min(d, L * 0.45) / L;
-    return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
-  };
-  const c = poly[ci];
-  const pIn = toward(c, poly[(ci + n - 1) % n], 20);
-  const pOut = toward(c, poly[(ci + 1) % n], 20);
-  const pt = p => `${(p[0] - x0).toFixed(1)} ${p[1].toFixed(1)}`;
-  let d = "";
-  for (let k = 0; k < n; k++) {
-    const i = (ci + 1 + k) % n;
-    if (k === 0) d += `M${pt(pOut)}L${pt(poly[i])}`;
-    else if (i === ci) d += `L${pt(pIn)}Q${pt(c)} ${pt(pOut)}`;
-    else d += `L${pt(poly[i])}`;
-  }
-  return `path("${d}Z")`;
-};
-
-/* -- WebGL turning leaf ----------------------------------------------------
- * Astra's review (2026-12-21) was right on every point, verified
- * against this code: the reflected flap is flat (curvature faked by
- * clip + gradients), the bowed fold edge separates by 2*bow after
- * reflection (39px at mid-turn on a 390px page), the corner-rounding
- * path skips a vertex, a 16px finger drag from screen centre moved
- * the corner 211px (27% progress, past the 16% commit threshold),
- * cast/trough shadows peak at 4.5%/2.4% effective opacity, and the
- * backside text is mirrored twice in single-page mode. Gradients
- * cannot fix a sheet that never bends, so the turning leaf is now a
- * WebGL mesh with conical deformation; stationary pages stay DOM.
- *
- * Deformation: fold/tangent line offset from the corner->held
- * bisector by pi*R/2 (the arc consumption), so the corner lands
- * exactly on the held point. Material past the tangent line wraps a
- * cylinder whose radius tapers toward the fold endpoints (conical:
- * a real peel's bend radius dies where the fold meets the page
- * edges), then runs flat as the back. Normals from grid neighbours,
- * directional lighting in the fragment shader, shadow is the mesh
- * projected from its elevation with jittered soft copies.
- *
- * Texture: SVG foreignObject snapshots taint the canvas in Chromium
- * (verified in the harness), so the page is rasterised by walking
- * its text nodes and drawing each at its laid-out rect — word spans
- * carry the justified positions, so the texture matches the DOM
- * page underneath pixel for pixel in layout. Synchronous, a few ms.
- * If WebGL or the snapshot fails, the opaque DOM sheet below is the
- * fallback, with the seam/corner/mirror/shadow bugs fixed there too. */
-const PM_GL_NX = 44, PM_GL_NY = 34;
-let pmGLProg = null, pmGLCanvas = null, pmGLCtx = null, pmGLFailed = false;
-const pmTexCache = new Map();
-let pmSnapMs = 0;
-
-function pmSnapshotPage(html, W, H) {
-  const t0 = performance.now();
-  const holder = document.createElement("div");
-  holder.style.cssText = `position:absolute;left:-9999px;top:0;width:${W}px;`
-    + `height:${H}px;overflow:hidden;pointer-events:none`;
-  holder.innerHTML = html;
-  $("pmBook").appendChild(holder);
-  try {
-    const page = holder.firstElementChild;
-    const scale = Math.min(2, window.devicePixelRatio || 1);
-    const c = document.createElement("canvas");
-    c.width = Math.round(W * scale); c.height = Math.round(H * scale);
-    const ctx = c.getContext("2d");
-    ctx.scale(scale, scale);
-    const pageCS = getComputedStyle(page);
-    ctx.fillStyle = pageCS.backgroundColor;
-    ctx.fillRect(0, 0, W, H);
-    const base = page.getBoundingClientRect();
-    /* Painted boxes (chapter rule, accents): any descendant with a
-       non-transparent background that is not a text container. */
-    for (const el of page.querySelectorAll("*")) {
-      const cs = getComputedStyle(el);
-      if (cs.display === "none") continue;
-      const bg = cs.backgroundColor;
-      if (!bg || bg === "transparent" || /rgba\(0, 0, 0, 0\)/.test(bg)) continue;
-      if (el.children.length && el.textContent.trim()) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width && r.height) {
-        ctx.fillStyle = bg;
-        ctx.fillRect(r.left - base.left, r.top - base.top, r.width, r.height);
-      }
-    }
-    const styleCache = new Map();
-    const csOf = el => {
-      if (!styleCache.has(el)) styleCache.set(el, getComputedStyle(el));
-      return styleCache.get(el);
-    };
-    const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    let node;
-    while ((node = walker.nextNode())) {
-      const text = node.nodeValue;
-      if (!text || !text.trim()) continue;
-      const parent = node.parentElement;
-      const cs = csOf(parent);
-      if (cs.display === "none" || cs.visibility === "hidden") continue;
-      range.selectNodeContents(node);
-      const rects = range.getClientRects();
-      if (!rects.length) continue;
-      const fs = parseFloat(cs.fontSize) || 16;
-      ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
-      ctx.fillStyle = cs.color;
-      ctx.textBaseline = "alphabetic";
-      try { ctx.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing; } catch (e) {}
-      let alpha = 1, el = parent;
-      while (el && el !== page) { alpha *= parseFloat(csOf(el).opacity) || 1; el = el.parentElement; }
-      ctx.globalAlpha = alpha;
-      const shown = cs.textTransform === "uppercase" ? text.toUpperCase() : text;
-      /* One rect per line fragment. Word spans are single-line; a
-         wrapped span (hyphenated) draws at its first fragment. */
-      const r = rects[0];
-      if (!r.width) continue;
-      const align = cs.textAlign;
-      let x = r.left - base.left;
-      if (align === "center") x += (r.width - ctx.measureText(shown.trim()).width) / 2;
-      else if (align === "right" || align === "end")
-        x += r.width - ctx.measureText(shown.trim()).width;
-      ctx.fillText(shown, x, r.top - base.top + r.height / 2 + fs * 0.36);
-    }
-    ctx.globalAlpha = 1;
-    pmSnapMs = performance.now() - t0;
-    return c;
-  } finally {
-    holder.remove();
-  }
+// Inward lift keeps horizontal swipes peeling from the selected corner.
+// The corner stays within one page width of its hinge, even on a tall phone.
+function pmArc(W, H, p) {
+  return Math.min(W * 0.35, H * 0.21) * Math.sin(Math.PI * p) * (1 - p * p);
 }
-
-function pmGLInit() {
-  if (pmGLFailed) return null;
-  if (pmGLCtx) return pmGLCtx;
-  try {
-    pmGLCanvas = document.createElement("canvas");
-    pmGLCanvas.className = "pm-gl";
-    const gl = pmGLCanvas.getContext("webgl", {
-      alpha: true, antialias: true, depth: true, premultipliedAlpha: false,
-    }) || pmGLCanvas.getContext("experimental-webgl");
-    if (!gl) { pmGLFailed = true; return null; }
-    const vs = `precision mediump float;
-      attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUv;
-      varying vec3 vNorm; varying vec2 vUv; varying float vZ;
-      uniform vec2 uSpread; uniform float uShadow;
-      void main(){
-        vNorm = aNorm; vUv = aUv; vZ = aPos.z;
-        vec2 xy = aPos.xy;
-        if (uShadow > 0.5) xy += vec2(0.35, 0.55) * aPos.z * 0.55;
-        float persp = 1500.0 / (1500.0 - (uShadow > 0.5 ? 0.0 : aPos.z));
-        vec2 clip = vec2(xy.x / uSpread.x * 2.0 - 1.0,
-                         1.0 - xy.y / uSpread.y * 2.0);
-        clip = (clip - vec2(0.0)) * persp;
-        gl_Position = vec4(clip, -aPos.z / 1200.0, 1.0);
-      }`;
-    const fs = `precision mediump float;
-      varying vec3 vNorm; varying vec2 vUv; varying float vZ;
-      uniform sampler2D uFront; uniform sampler2D uBack;
-      uniform float uShadow; uniform float uBackMix; uniform vec3 uPaper;
-      uniform float uBackAlpha;
-      uniform float uDark;
-      void main(){
-        if (uShadow > 0.5) {
-          float a = 0.11 * clamp(vZ / 110.0, 0.0, 1.0);
-          gl_FragColor = vec4(0.0, 0.0, 0.0, a);
-          return;
-        }
-        vec3 n = normalize(vNorm);
-        if (!gl_FrontFacing) n = -n;
-        vec3 L = normalize(vec3(-0.38, -0.55, 0.74));
-        float diff = max(dot(n, L), 0.0);
-        vec3 V = vec3(0.0, 0.0, 1.0);
-        vec3 Hv = normalize(L + V);
-        float spec = pow(max(dot(n, Hv), 0.0), 22.0) * 0.22;
-        float light = 0.88 + 0.18 * diff;
-        vec4 tex;
-        if (gl_FrontFacing) {
-          tex = texture2D(uFront, vUv);
-        } else {
-          vec2 buv = vec2(mix(vUv.x, 1.0 - vUv.x, uBackMix), vUv.y);
-          vec4 back = texture2D(uBack, buv);
-          tex = vec4(mix(uPaper, back.rgb, back.a * uBackAlpha), 1.0);
-        }
-        vec3 col = tex.rgb * light + spec * (uDark > 0.5 ? 0.55 : 1.0);
-        gl_FragColor = vec4(col, 1.0);
-      }`;
-    const compile = (type, src) => {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
-        throw new Error(gl.getShaderInfoLog(s));
-      return s;
-    };
-    const prog = gl.createProgram();
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS))
-      throw new Error(gl.getProgramInfoLog(prog));
-    const idx = [];
-    for (let j = 0; j < PM_GL_NY; j++) for (let i = 0; i < PM_GL_NX; i++) {
-      const a = j * (PM_GL_NX + 1) + i, b = a + 1, c = a + PM_GL_NX + 1, d = c + 1;
-      idx.push(a, c, b, b, c, d);
-    }
-    const idxBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-    pmGLProg = {
-      prog, idxBuf, count: idx.length,
-      aPos: gl.getAttribLocation(prog, "aPos"),
-      aNorm: gl.getAttribLocation(prog, "aNorm"),
-      aUv: gl.getAttribLocation(prog, "aUv"),
-      uSpread: gl.getUniformLocation(prog, "uSpread"),
-      uShadow: gl.getUniformLocation(prog, "uShadow"),
-      uFront: gl.getUniformLocation(prog, "uFront"),
-      uBack: gl.getUniformLocation(prog, "uBack"),
-      uBackMix: gl.getUniformLocation(prog, "uBackMix"),
-      uPaper: gl.getUniformLocation(prog, "uPaper"),
-      uDark: gl.getUniformLocation(prog, "uDark"),
-      uBackAlpha: gl.getUniformLocation(prog, "uBackAlpha"),
-      posBuf: gl.createBuffer(), normBuf: gl.createBuffer(), uvBuf: gl.createBuffer(),
-    };
-    const uvs = new Float32Array((PM_GL_NX + 1) * (PM_GL_NY + 1) * 2);
-    let k = 0;
-    for (let j = 0; j <= PM_GL_NY; j++) for (let i = 0; i <= PM_GL_NX; i++) {
-      uvs[k++] = i / PM_GL_NX; uvs[k++] = j / PM_GL_NY;
-    }
-    gl.bindBuffer(gl.ARRAY_BUFFER, pmGLProg.uvBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW);
-    pmGLCtx = gl;
-    return gl;
-  } catch (e) {
-    console.warn("[page-mode] WebGL leaf unavailable, DOM sheet fallback", e);
-    pmGLFailed = true;
-    return null;
-  }
-}
-
-function pmGLTexture(gl, canvas) {
-  const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-  return tex;
-}
-
-/* Conical deformation of the leaf mesh. Pure: material grid in,
-   positions + normals out. Corner lands on (dx,dy) by construction. */
-function pmDeformLeaf(t, dx, dy, p) {
-  const W = t.w, H = t.h, C = t.corner;
-  const vx = dx - C.x, vy = dy - C.y;
-  const len = Math.hypot(vx, vy);
-  const nx = PM_GL_NX + 1, ny = PM_GL_NY + 1;
-  const pos = new Float32Array(nx * ny * 3);
-  if (len < 0.5) {
-    let k = 0;
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      pos[k++] = t.x0 + W * i / PM_GL_NX;
-      pos[k++] = H * j / PM_GL_NY;
-      pos[k++] = 0;
-    }
-    return pos;
-  }
-  const ux = vx / len, uy = vy / len;
-  const ax = -uy, ay = ux;                       // fold axis direction
-  const lift = Math.sin(Math.PI * Math.max(0, Math.min(1, p)));
-  let R = Math.min(W * 0.095, 40) * Math.pow(Math.max(lift, 0.0001), 0.6);
-  R = Math.min(R, len / Math.PI * 0.92);
-  /* Fold segment endpoints (tangent line clipped to the page rect),
-     for the conical taper. One refinement pass: taper at the corner
-     sets Rc, and the tangent offset uses Rc so the corner lands
-     exactly on the held point. */
-  const foldEnds = a => {
-    const A0x = C.x + ux * a, A0y = C.y + uy * a;
-    let s0 = -1e9, s1 = 1e9;
-    const clipAxis = (p0, d, lo, hi) => {
-      if (Math.abs(d) < 1e-9) return p0 >= lo && p0 <= hi;
-      let ta = (lo - p0) / d, tb = (hi - p0) / d;
-      if (ta > tb) [ta, tb] = [tb, ta];
-      s0 = Math.max(s0, ta); s1 = Math.min(s1, tb);
-      return s0 <= s1;
-    };
-    clipAxis(A0x, ax, t.x0, t.x0 + W);
-    clipAxis(A0y, ay, 0, H);
-    return [A0x, A0y, s0, s1];
-  };
-  const taperAt = (s, s0, s1) => {
-    const fl = Math.max(1, s1 - s0);
-    const e = Math.min(s - s0, s1 - s);
-    let k = Math.max(0, Math.min(1, e / (fl * 0.26)));
-    k = k * k * (3 - 2 * k);
-    return 0.48 + 0.52 * k;
-  };
-  let a = len / 2 + Math.PI * R / 2;
-  let [A0x, A0y, s0, s1] = foldEnds(a);
-  const sCorner = (C.x - A0x) * ax + (C.y - A0y) * ay;
-  const Rc = R * taperAt(sCorner, s0, s1);
-  a = len / 2 + Math.PI * Rc / 2;
-  [A0x, A0y, s0, s1] = foldEnds(a);
-  let k = 0;
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const px = t.x0 + W * i / PM_GL_NX;
-    const py = H * j / PM_GL_NY;
-    const q = a - ((px - C.x) * ux + (py - C.y) * uy);
-    if (q <= 0 || R < 0.5) {
-      pos[k++] = px; pos[k++] = py; pos[k++] = 0;
-      continue;
-    }
-    const s = (px - A0x) * ax + (py - A0y) * ay;
-    const Rl = Math.max(2, R * taperAt(s, s0, s1));
-    const theta = q / Rl;
-    const pfx = px + ux * q, pfy = py + uy * q;   // tangent-line projection
-    if (theta <= Math.PI) {
-      pos[k++] = pfx - ux * Rl * Math.sin(theta);
-      pos[k++] = pfy - uy * Rl * Math.sin(theta);
-      pos[k++] = Rl * (1 - Math.cos(theta));
-    } else {
-      pos[k++] = pfx + ux * (q - Math.PI * Rl);
-      pos[k++] = pfy + uy * (q - Math.PI * Rl);
-      pos[k++] = 2 * Rl;
-    }
-  }
-  return pos;
-}
-
-function pmMeshNormals(pos) {
-  const nx = PM_GL_NX + 1, ny = PM_GL_NY + 1;
-  const norm = new Float32Array(pos.length);
-  const P = (i, j) => {
-    i = Math.max(0, Math.min(PM_GL_NX, i));
-    j = Math.max(0, Math.min(PM_GL_NY, j));
-    const o = (j * nx + i) * 3;
-    return [pos[o], pos[o + 1], pos[o + 2]];
-  };
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const [x1, y1, z1] = P(i + 1, j), [x0, y0, z0] = P(i - 1, j);
-    const [x3, y3, z3] = P(i, j + 1), [x2, y2, z2] = P(i, j - 1);
-    const tx = x1 - x0, ty = y1 - y0, tz = z1 - z0;
-    const bx = x3 - x2, by = y3 - y2, bz = z3 - z2;
-    let gx = ty * bz - tz * by, gy = tz * bx - tx * bz, gz = tx * by - ty * bx;
-    const gl2 = Math.hypot(gx, gy, gz) || 1;
-    gx /= gl2; gy /= gl2; gz /= gl2;
-    if (gz < 0 && Math.abs(gz) > 0.2) { gx = -gx; gy = -gy; gz = -gz; }
-    const o = (j * nx + i) * 3;
-    norm[o] = gx; norm[o + 1] = gy; norm[o + 2] = gz;
-  }
-  return norm;
-}
-
-function pmDrawLeafGL(t, dx, dy, p) {
-  const gl = t.gl, pr = pmGLProg;
-  const spreadW = pmSpread ? 2 * t.w : t.w;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  if (pmGLCanvas.width !== Math.round(spreadW * dpr)
-      || pmGLCanvas.height !== Math.round(t.h * dpr)) {
-    pmGLCanvas.width = Math.round(spreadW * dpr);
-    pmGLCanvas.height = Math.round(t.h * dpr);
-    pmGLCanvas.style.width = spreadW + "px";
-    pmGLCanvas.style.height = t.h + "px";
-  }
-  gl.viewport(0, 0, pmGLCanvas.width, pmGLCanvas.height);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.useProgram(pr.prog);
-  const pos = pmDeformLeaf(t, dx, dy, p);
-  const norm = pmMeshNormals(pos);
-  gl.bindBuffer(gl.ARRAY_BUFFER, pr.posBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
-  gl.enableVertexAttribArray(pr.aPos);
-  gl.vertexAttribPointer(pr.aPos, 3, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, pr.normBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, norm, gl.DYNAMIC_DRAW);
-  gl.enableVertexAttribArray(pr.aNorm);
-  gl.vertexAttribPointer(pr.aNorm, 3, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, pr.uvBuf);
-  gl.enableVertexAttribArray(pr.aUv);
-  gl.vertexAttribPointer(pr.aUv, 2, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pr.idxBuf);
-  gl.uniform2f(pr.uSpread, spreadW, t.h);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, t.texFront);
-  gl.uniform1i(pr.uFront, 0);
-  gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, t.texBack);
-  gl.uniform1i(pr.uBack, 1);
-  const dark = document.documentElement.getAttribute("data-theme") !== "light";
-  gl.uniform1f(pr.uDark, dark ? 1 : 0);
-  /* Spread: back texture is the next page, mirrored in material x so
-     it reads correctly when landed (uBackMix=1), fading in via the
-     paper mix as the leaf lands. Single: back texture is the front
-     page at low alpha over paper — print showing through, reversed
-     because uBackMix=0 keeps material u. */
-  const backFade = pmSpread
-    ? 0.10 + 0.90 * Math.max(0, Math.min(1, (p - 0.45) / 0.55))
-    : 0.09;   // single-page: print showing through paper
-  gl.uniform1f(pr.uBackMix, pmSpread ? 1 : 0);
-  const paper = dark ? [0.31, 0.29, 0.25] : [0.985, 0.975, 0.95];
-  gl.uniform3f(pr.uPaper, paper[0], paper[1], paper[2]);
-  gl.uniform1f(pr.uBackAlpha, backFade);
-  gl.disable(gl.CULL_FACE);
-  /* Shadow: elevation-projected mesh, jittered soft copies. */
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  gl.depthMask(false);
-  gl.uniform1f(pr.uShadow, 1);
-  for (const [jx, jy] of [[0,0],[-11,4],[11,4],[-7,12],[7,12],[0,18],[-14,10],[14,10]]) {
-    gl.uniform2f(pr.uSpread, spreadW, t.h);
-    gl.viewport(jx * dpr, -jy * dpr, pmGLCanvas.width, pmGLCanvas.height);
-    gl.drawElements(gl.TRIANGLES, pr.count, gl.UNSIGNED_SHORT, 0);
-  }
-  gl.viewport(0, 0, pmGLCanvas.width, pmGLCanvas.height);
-  gl.disable(gl.BLEND);
-  gl.depthMask(true);
-  gl.enable(gl.DEPTH_TEST);
-  gl.uniform1f(pr.uShadow, 0);
-  gl.drawElements(gl.TRIANGLES, pr.count, gl.UNSIGNED_SHORT, 0);
-  gl.disable(gl.DEPTH_TEST);
-}
-
-/* Corner target from a drag: 1:1 with the finger, spine-constrained.
-   The old mapping pinned the corner to the finger's absolute x, so
-   grabbing at screen centre teleported the corner 195px before the
-   finger moved at all. Pure, exported for harness measurement. */
 function pmCornerFromDrag(corner, grab, finger, dir, x0, W, H) {
-  let dx = corner.x + (finger.x - grab.x);
-  let dy = corner.y + (finger.y - grab.y);
-  const minX = dir > 0 ? x0 - W : x0;
-  const maxX = dir > 0 ? x0 + W : x0 + 2 * W;
-  dx = Math.max(minX, Math.min(maxX, dx));
-  dy = Math.max(-H * 0.12, Math.min(H * 1.12, dy));
-  return { x: dx, y: dy };
+  const travel = Math.max(0, Math.min(2 * W, dir * (grab.x - finger.x)));
+  const p = travel / (2 * W), sign = corner.y === 0 ? 1 : -1;
+  const arc = pmArc(W, H, p);
+  const rise = Math.min(Math.sqrt(Math.max(0, travel * (2 * W - travel))),
+    H * 0.48, travel * 0.85, (2 * W - travel) * 0.85,
+    Math.max(arc * 0.32, arc * 0.72 + sign * (finger.y - grab.y) * 0.65));
+  return { x: corner.x - dir * travel, y: corner.y + sign * rise };
 }
 
 /* The turning sheet and where its corner starts. Forward: right page
@@ -7355,39 +6895,22 @@ function pmBuildLeaf(dir, cornerY) {
   const corner = { x: dir > 0 ? x0 + W : x0, y: top ? 0 : H };
   const frontIdx = pmSpread ? (dir > 0 ? pmCur + 1 : pmCur) : pmCur;
   const backIdx = pmSpread ? (dir > 0 ? pmCur + 2 : pmCur - 1) : target;
-  const frontHTML = pmPageHTML(pmPages[frontIdx], pmSeq0 + frontIdx);
+
   /* Single page: the flap's back is blank paper with the front text
      showing through faint and reversed (the reference); the next
      page is already underneath. Spread: the back is the next left
      page, real text that becomes readable as the leaf lands. */
   const backHTML = pmSpread
-    ? pmPageHTML(pmPages[backIdx], pmSeq0 + backIdx) : frontHTML;
-  /* WebGL leaf when available; DOM sheet is the fallback. Snapshot
-     before the destination slots are overwritten. */
-  const gl = pmGLInit();
-  if (gl) {
-    try {
-      const texFront = pmGLTexture(gl, pmSnapshotPage(frontHTML, W, H));
-      const texBack = pmGLTexture(gl, pmSnapshotPage(backHTML, W, H));
-      if (pmSpread) {
-        if (dir > 0) $("pmSlotR").innerHTML =
-          pmPageHTML(pmPages[pmCur + 3], pmSeq0 + pmCur + 3);
-        else $("pmSlotL").innerHTML =
-          pmPageHTML(pmPages[pmCur - 2], pmSeq0 + pmCur - 2);
-      } else {
-        $("pmSlotR").innerHTML = pmPageHTML(pmPages[target], pmSeq0 + target);
-      }
-      spread.appendChild(pmGLCanvas);
-      const t = { dir, target, gl, texFront, texBack,
-                  els: [pmGLCanvas], x0, w: W, h: H, corner, top,
-                  p: 0, dragPoint: null };
-      pmLeafProgress(t, 0);
-      return t;
-    } catch (e) {
-      console.warn("[page-mode] GL leaf failed, DOM fallback", e);
-      pmGLFailed = true;
-    }
-  }
+    ? pmPageHTML(pmPages[backIdx], pmSeq0 + backIdx) : pmPageHTML(pmPages[frontIdx], pmSeq0 + frontIdx);
+  // Keep the actual typeset page in its slot. Insert the destination
+  // underneath so a turn never needs a canvas snapshot or a font swap.
+  const slot = $(pmSpread && dir < 0 ? "pmSlotL" : "pmSlotR");
+  const opposite = pmSpread ? $(dir > 0 ? "pmSlotL" : "pmSlotR") : null;
+  const front = slot.firstElementChild;
+  const underIdx = pmSpread && dir > 0 ? target + 1 : target;
+  slot.insertAdjacentHTML("afterbegin", pmPageHTML(pmPages[underIdx], pmSeq0 + underIdx));
+  const under = slot.firstElementChild;
+  front.insertAdjacentHTML("beforeend", '<div class="pm-sheen"></div>');
   const mk = cls => {
     const el = document.createElement("div");
     el.className = cls;
@@ -7397,33 +6920,19 @@ function pmBuildLeaf(dir, cornerY) {
     spread.appendChild(el);
     return el;
   };
-  const cast = mk("pm-cast");
-  cast.style.background = "rgba(0,0,0,.5)";
-  cast.style.filter = "blur(28px)";
-  const front = mk("pm-turn pm-front");
-  front.innerHTML = frontHTML + `<div class="pm-sheen"></div>`;
+  const cast = mk("pm-turn pm-cast");
+  cast.innerHTML = '<div></div>';
   const back = mk("pm-turn pm-back");
   back.innerHTML = `<div class="pm-back-inner${pmSpread ? " pm-mirror" : ""}">` + backHTML
     + `</div><div class="pm-sheen"></div>`;
   const foldlight = document.createElement("div");
   foldlight.className = "pm-foldlight";
   spread.appendChild(foldlight);
-  const crest = document.createElement("div");
-  crest.className = "pm-crest";
-  spread.appendChild(crest);
-  if (pmSpread) {
-    if (dir > 0) $("pmSlotR").innerHTML =
-      pmPageHTML(pmPages[pmCur + 3], pmSeq0 + pmCur + 3);
-    else $("pmSlotL").innerHTML =
-      pmPageHTML(pmPages[pmCur - 2], pmSeq0 + pmCur - 2);
-  } else {
-    $("pmSlotR").innerHTML = pmPageHTML(pmPages[target], pmSeq0 + target);
-  }
-  const t = { dir, target, front, back, cast, foldlight, crest,
-              els: [cast, front, back, foldlight, crest],
-              sheens: [front.querySelector(".pm-sheen"),
-                       back.querySelector(".pm-sheen")],
+  const t = { dir, target, front, back, under, opposite, foldlight,
+              cast, els: [cast, back, foldlight],
+              sheens: [front.lastElementChild, back.lastElementChild],
               x0, w: W, h: H, corner, top, p: 0, dragPoint: null };
+  pmActiveLeaf = t;
   pmLeafProgress(t, 0);
   return t;
 }
@@ -7438,23 +6947,15 @@ function pmLeafProgress(t, p, point) {
   if (point) { dx = point.x; dy = point.y; }
   else {
     dx = t.corner.x - t.dir * 2 * W * p;
-    const arcY = Math.sin(Math.min(1, p) * Math.PI) * H * 0.21;
+    const arcY = pmArc(W, H, p);
     dy = t.top ? arcY : H - arcY;
     if (p >= 1) dy = t.corner.y;
   }
-  if (t.gl) { pmDrawLeafGL(t, dx, dy, p); return; }
-  const lift = Math.sin(Math.min(1, Math.max(0, p)) * Math.PI);
+  const lift = Math.sin(Math.PI * p);
   const g = pmCurlGeometry(t.corner.x, t.corner.y, dx, dy, t.x0, W, H,
                            Math.pow(lift, 0.65));
   t.front.style.clipPath = pmPolyCSS(g.front, t.x0);
-  /* Backside text only: the paper itself is the opaque --pm-back
-     background of the flap element, so nothing underneath can
-     bleed through. Single page: faint reversed show-through.
-     Spread: the back page's text fades in as the leaf lands. */
-  const backOp = pmSpread
-    ? 0.05 + 0.95 * Math.max(0, Math.min(1, (p - 0.55) / 0.45))
-    : 0.07;
-  t.back.style.setProperty("--pm-back-op", backOp.toFixed(3));
+  t.back.style.setProperty("--pm-back-op", pmSpread ? "1" : "0.065");
   const gradAng = (Math.atan2(g.uy || 0, g.ux || -t.dir) * 180 / Math.PI + 90);
   const gradLen = Math.abs(W * g.ux) + Math.abs(H * g.uy) || 1;
   const cDot = g.mx != null
@@ -7466,23 +6967,17 @@ function pmLeafProgress(t, p, point) {
     const m = `matrix(${g.matrix.map(v => v.toFixed(4)).join(",")})`;
     /* The flap: flap material reflected across the fold, opaque
        paper, corner landing exactly on the held point. */
-    t.back.style.clipPath = pmFlapCSS(g.flap, t.x0, t.corner);
-    t.back.style.transformOrigin = "0 0";
+    t.back.style.clipPath = pmPolyCSS(g.flap, t.x0);
+    // Blur a solid silhouette separately, never the moving print.
+    const radius = (Math.min(W * 0.025, 10) * lift).toFixed(1) + "px";
+    const tip = "border" + (t.top ? "Top" : "Bottom") + (t.dir > 0 ? "Right" : "Left") + "Radius";
+    t.cast.firstElementChild.style[tip] = t.back.style[tip] = radius;
+    t.cast.firstElementChild.style.clipPath = t.back.style.clipPath;
+    t.cast.style.transform = `translate(${-g.ux * 4}px,4px) ${m}`;
+    t.cast.style.opacity = (0.45 * lift).toFixed(3);
     t.back.style.transform = m;
-    t.back.style.opacity = g.flap.length ? "1" : "0";
-    /* Cast shadow: flap silhouette pushed toward the revealed
-       corner and down a little, blurred wide — soft contact
-       shadow on the page beneath, strongest mid-turn. */
-    const shx = -g.ux * (10 + g.radius * 0.35);
-    const shy = -g.uy * 10 + 7;
-    t.cast.style.clipPath = pmFlapCSS(g.flap, t.x0, t.corner);
-    t.cast.style.transform =
-      `translate(${shx.toFixed(1)}px,${shy.toFixed(1)}px) ${m}`;
-    t.cast.style.opacity = (0.24 * lift).toFixed(3);
-  } else {
-    t.back.style.opacity = "0";
-    t.cast.style.opacity = "0";
-  }
+    t.back.style.opacity = "1";
+  } else t.cast.style.opacity = t.back.style.opacity = "0";
   /* Lighting, one model across front and flap (shader principle:
      front darkens approaching the fold; flap brightest at the
      crest just past the fold, settling darker toward the tip).
@@ -7496,10 +6991,10 @@ function pmLeafProgress(t, p, point) {
     .map(([d, v]) => `${rgba(v * lift)} ${(fracAt(d) * 100).toFixed(2)}%`);
   t.sheens[0].style.background =
     `linear-gradient(${gradAng.toFixed(1)}deg,${frontStops.join(",")})`;
-  const qc = Math.max(g.qc || 1, 1);
-  const backStops = [[qc, -0.07 * dk], [qc * 0.62, -0.02 * dk],
-                     [R * 1.9, 0.05 * lt], [R * 0.85, 0.18 * lt],
-                     [R * 0.3, 0.08 * lt], [0, -0.06 * dk]]
+  // Local highlights only. All flat paper inherits the reader theme.
+  const backStops = [[R * 2.4, 0], [R * 1.55, -0.055 * dk],
+                     [R * 0.88, 0.04 * lt], [R * 0.48, 0.13 * lt],
+                     [R * 0.16, -0.05 * dk], [0, -0.23 * dk]]
     .map(([q, v]) => `${rgba(v * lift)} ${(fracAt(-q) * 100).toFixed(2)}%`);
   t.sheens[1].style.background =
     `linear-gradient(${gradAng.toFixed(1)}deg,${backStops.join(",")})`;
@@ -7516,17 +7011,8 @@ function pmLeafProgress(t, p, point) {
     t.foldlight.style.left = f1[0].toFixed(1) + "px";
     t.foldlight.style.top = f1[1].toFixed(1) + "px";
     t.foldlight.style.transform = `rotate(${foldAng.toFixed(2)}deg)`;
-    t.foldlight.style.opacity = (0.34 * lift).toFixed(3);
-    /* Crest highlight just past the fold on the flap side. */
-    t.crest.style.width = fl.toFixed(1) + "px";
-    t.crest.style.left = (f1[0] + g.ux * R * 0.55).toFixed(1) + "px";
-    t.crest.style.top = (f1[1] + g.uy * R * 0.55).toFixed(1) + "px";
-    t.crest.style.transform = `rotate(${foldAng.toFixed(2)}deg)`;
-    t.crest.style.opacity = (0.38 * lift).toFixed(3);
-  } else {
-    t.foldlight.style.opacity = "0";
-    t.crest.style.opacity = "0";
-  }
+    t.foldlight.style.opacity = (0.82 * lift).toFixed(3);
+  } else t.foldlight.style.opacity = "0";
 }
 
 function pmFinishLeaf(t, complete, fromP, velocity) {
@@ -7542,45 +7028,46 @@ function pmFinishLeaf(t, complete, fromP, velocity) {
      drag point into the arc so release has no jump. */
   const startPoint = t.dragPoint;
   const stepFn = () => {
+    if (pmActiveLeaf !== t) return;
     const k = Math.max(0, Math.min(1, (performance.now() - t0) / dur));
-    const e = complete ? 1 - Math.pow(1 - k, 3)
-      : 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2); // settle
+    const e = startPoint ? 1 - (1 - k) ** 2 : k * k * (3 - 2 * k);
     const p = fromP + (toP - fromP) * e;
     if (startPoint && k < 1) {
-      const W = t.w, H = t.h;
-      const arcX = t.corner.x - t.dir * 2 * W * p;
-      const arc = Math.sin(Math.min(1, p) * Math.PI) * H * 0.21;
-      const arcY = t.top ? arc : H - arc;
+      const sign = t.top ? 1 : -1;
+      const offset = startPoint.y - t.corner.y - sign * pmArc(t.w, t.h, fromP);
       pmLeafProgress(t, p, {
-        x: startPoint.x + (arcX - startPoint.x) * e,
-        y: startPoint.y + (arcY - startPoint.y) * e });
+        x: t.corner.x - t.dir * 2 * t.w * p,
+        y: t.corner.y + sign * pmArc(t.w, t.h, p) + offset * (1 - e) });
     } else pmLeafProgress(t, p);
     if (k < 1) { requestAnimationFrame(stepFn); return; }
-    t.els.forEach(el => el.remove());
+    pmClearLeaf(t, complete);
     pmTurning = false;
-    if (complete) pmCur = t.target;
-    pmRenderBook();
-    pmEnsurePages();
-    pmRenderBook();
+    if (complete) {
+      pmCur = t.target;
+      pmEnsurePages();
+      pmRenderBook(true);
+    }
   };
   requestAnimationFrame(stepFn);
 }
 
 function pmTurn(dir, cornerY) {
-  if (pmMode !== "book" || pmTurning) return false;
+  if (pmMode !== "book" || pmTurning || pmActiveLeaf) return false;
   if (pmReduced()) {                            // crossfade, no curl
     pmEnsurePages();
     const target = pmCur + dir * (pmSpread ? 2 : 1);
     if (target < 0 || target >= pmPages.length) return false;
     pmTurning = true;
     const spread = $("pmSpread");
+    const epoch = pmTurnEpoch;
     spread.style.transition = "opacity .16s ease";
     spread.style.opacity = "0";
     setTimeout(() => {
+      if (epoch !== pmTurnEpoch) return;
       pmCur = target;
       pmRenderBook(); pmEnsurePages(); pmRenderBook();
       spread.style.opacity = "1";
-      setTimeout(() => { spread.style.transition = ""; pmTurning = false; }, 170);
+      setTimeout(() => { if (epoch === pmTurnEpoch) { spread.style.transition = ""; pmTurning = false; } }, 170);
     }, 170);
     return true;
   }
@@ -7598,10 +7085,11 @@ function pmTurn(dir, cornerY) {
 let pmPtr = null;
 const pmPtrs = new Set();
 $("pmBook").addEventListener("pointerdown", e => {
-  if (pmMode !== "book" || e.target.closest("button")) return;
+  if (pmMode !== "book" || pmTurning || e.target.closest("button")) return;
+  if (e.currentTarget.hasPointerCapture && e.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
   pmPtrs.add(e.pointerId);
   if (pmPtrs.size > 1) {
-    if (pmDrag && !pmTurning) { pmCancelTurn(); pmRenderBook(); }
+    if (pmDrag && !pmTurning) { pmCancelTurn(); }
     pmPtr = null;
     return;
   }
@@ -7621,21 +7109,18 @@ $("pmBook").addEventListener("pointermove", e => {
         || Math.abs(dx) < Math.abs(dy) * 0.55) return;
     if (pmReduced()) { pmPtr.dragging = true; return; }
     const safe = pmSafeInsets();
-    const t = pmBuildLeaf(dx < 0 ? 1 : -1, pmPtr.y - safe.t);
+    const t = pmBuildLeaf(dx < 0 ? 1 : -1, pmPtr.y - Math.max(34, safe.t));
     if (!t) { pmPtr = null; return; }
     pmDrag = t;
     pmPtr.dragging = true;
   }
   if (pmDrag) {
-    /* Corner follows the finger 1:1 from where the grab started,
-       spine-constrained. The old mapping pinned the corner to the
-       finger's absolute x: grabbing at screen centre teleported it
-       211px on a 16px drag and committed the turn (Astra review). */
+    // Horizontal travel is relative to the grab, even at screen centre.
     const safe = pmSafeInsets();
     const point = pmCornerFromDrag(
       pmDrag.corner,
-      { x: pmPtr.x, y: pmPtr.y - safe.t },
-      { x: e.clientX, y: e.clientY - safe.t },
+      { x: pmPtr.x, y: pmPtr.y - Math.max(34, safe.t) },
+      { x: e.clientX, y: e.clientY - Math.max(34, safe.t) },
       pmDrag.dir, pmDrag.x0, pmPageW, pmPageH);
     pmDrag.dragPoint = point;
     const travel = Math.abs(pmDrag.corner.x - point.x) / (2 * pmPageW);
@@ -7653,7 +7138,7 @@ function pmPtrEnd(e, cancelled) {
   if (pmDrag) {
     const t = pmDrag;
     pmDrag = null;
-    const flick = Math.abs(ptr.vx) > 0.45
+    const flick = performance.now() - ptr.lastT < 100 && Math.abs(ptr.vx) > 0.45
       && Math.sign(ptr.vx) === (t.dir > 0 ? -1 : 1);
     pmTurning = true;
     pmFinishLeaf(t, !cancelled && (t.p > 0.32 || (flick && t.p > 0.06)), t.p, ptr.vx);
@@ -7662,13 +7147,13 @@ function pmPtrEnd(e, cancelled) {
   if (cancelled) return;
   if (ptr.dragging || Math.abs(dx) > 46) {      // swipe (reduced motion)
     if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy))
-      pmTurn(dx < 0 ? 1 : -1, ptr.y - pmSafeInsets().t);
+      pmTurn(dx < 0 ? 1 : -1, ptr.y - Math.max(34, pmSafeInsets().t));
     return;
   }
   if (dt > 500 || Math.hypot(dx, dy) > 12) return;
   const fx = e.clientX / Math.max(1, innerWidth);
-  if (fx < 0.22) pmTurn(-1, e.clientY - pmSafeInsets().t);
-  else if (fx > 0.78) pmTurn(1, e.clientY - pmSafeInsets().t);
+  if (fx < 0.22) pmTurn(-1, e.clientY - Math.max(34, pmSafeInsets().t));
+  else if (fx > 0.78) pmTurn(1, e.clientY - Math.max(34, pmSafeInsets().t));
   else pmToggleFsControls();
 }
 $("pmBook").addEventListener("pointerup", e => pmPtrEnd(e, false));
@@ -7901,7 +7386,7 @@ window.SpinePageMode = {
   enter: pmEnterReading, fullscreen: pmEnterBook, exit: pmExitToNormal,
   turn: pmTurn, classifyTap: pmClassifyTap, gestureAction: pmGestureAction,
   curlGeometry: pmCurlGeometry, cornerFromDrag: pmCornerFromDrag,
-  deformLeaf: pmDeformLeaf, snapMs: () => pmSnapMs,
+  snapMs: () => 0, // live DOM text, no snapshot
   shadeAt: pmShadeAt,
   state: () => ({ mode: pmMode, anchor: pmAnchor,
                   pages: pmPages.map(p => ({ ...p })), cur: pmCur,

@@ -3040,16 +3040,15 @@ button.import-row{
    collapse and the strip settles to its 34px minimum padding. */
 .pm-book{
   position:fixed;inset:0;z-index:60;background:var(--panel);
-  overflow:hidden;touch-action:none;
+  overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;
   --pm-page:var(--panel);
-  /* backside paper: a whisper above page value, theme-aware —
-     a white wash here turned the dark flap into a gray slab */
-  --pm-back:#3A352D;
+  /* Use the same paper on both faces. */
+  --pm-back:var(--pm-page);
   --pm-shade:rgba(0,0,0,.55);
   --pm-shade-soft:rgba(0,0,0,.16);
   --pm-strip:max(var(--safe-t),34px);
 }
-:root[data-theme="light"] .pm-book{--pm-back:#F7F3EA;
+:root[data-theme="light"] .pm-book{
   --pm-shade:rgba(60,50,30,.28);
   --pm-shade-soft:rgba(60,50,30,.10)}
 .pm-striphead{position:absolute;left:0;right:0;top:0;z-index:65;
@@ -3100,7 +3099,8 @@ button.import-row{
   position:absolute;top:0;z-index:6;pointer-events:none;
   will-change:transform,clip-path;
 }
-.pm-turn.pm-front{background:var(--pm-page);overflow:hidden}
+.pm-turn.pm-cast{transform-origin:0 0;z-index:5;filter:blur(10px)}
+.pm-cast>div{position:absolute;inset:0;background:var(--pm-shade)}
 .pm-turn.pm-back{overflow:hidden;transform-origin:0 0;
   background:var(--pm-back)}
 /* Mirror only in spread, where the back is a real next page that
@@ -3108,28 +3108,15 @@ button.import-row{
    reversed — reflection + scaleX(-1) cancelled out (Astra). */
 .pm-turn .pm-back-inner{position:absolute;inset:0;
   background:transparent;overflow:hidden;opacity:var(--pm-back-op,1)}
-/* running heads/folios on the turning leaf stay muted — the landed
-   page re-renders at full strength, so they never need to shout */
 .pm-back-inner.pm-mirror{transform:scaleX(-1)}
 .pm-back-inner .pm-page{background:transparent}
-.pm-gl{position:absolute;left:0;top:0;z-index:7;pointer-events:none}
-.pm-back-inner .pm-runhead,.pm-back-inner .pm-folio{opacity:.3}
 .pm-sheen{position:absolute;inset:0;pointer-events:none;z-index:4}
-.pm-cast{position:absolute;top:0;z-index:5;pointer-events:none;
-  transform-origin:0 0;will-change:transform,clip-path,opacity}
 .pm-foldlight{position:absolute;z-index:5;pointer-events:none;
-  transform-origin:0 0;will-change:transform,opacity;filter:blur(16px);
-  background:linear-gradient(to bottom,rgba(0,0,0,.38),transparent 85%);
+  transform-origin:0 0;will-change:transform,opacity;filter:blur(5px);pointer-events:none;
+  background:linear-gradient(to bottom,var(--pm-shade),transparent 95%);
   /* shadow fades at the fold ends, strongest mid-peel */
   -webkit-mask-image:linear-gradient(to right,transparent,#000 16%,#000 84%,transparent);
   mask-image:linear-gradient(to right,transparent,#000 16%,#000 84%,transparent)}
-.pm-crest{position:absolute;z-index:8;pointer-events:none;height:36px;
-  margin-top:-18px;transform-origin:0 50%;will-change:transform,opacity;
-  filter:blur(18px);
-  background:linear-gradient(to bottom,transparent,
-    rgba(255,255,255,.34),transparent);
-  -webkit-mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent);
-  mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent)}
 .pm-probe{position:absolute;left:-9999px;top:0;visibility:hidden;
   pointer-events:none}
 
