@@ -6155,12 +6155,12 @@ $("title").addEventListener("click", () => {
   toggleReading();
 });
 
-/* Three fingers, anywhere. Not on a second finger and not on four: three is
-   deliberate enough that nothing else in the app claims it, and the reading
-   view has a two-finger pinch and a one-finger scroll already. */
-addEventListener("touchstart", e => {
-  if (e.touches.length === 3 && pmMode === "normal") toggleReading();
-}, { passive: true });
+/* No touchstart shortcut here: the multi-finger ladder below owns
+   two/three-finger taps in every mode and fires exactly once, on
+   lift, for the max finger count seen. A legacy handler here once
+   entered reading the instant a third finger landed, then the
+   ladder read the same gesture as three fingers in reading mode
+   and jumped straight to fullscreen — one gesture, two actions. */
 
 /* And the way back out with a mouse, which was missing outright: three clicks
    on the title cannot be it, because reading mode hides the bar and the title
@@ -7441,11 +7441,11 @@ function pmTapFinish(cancelled) {
      fullscreen either count leaves to reading, never a trap.
      n is the max fingers seen, so one finger lifting early cannot
      turn a three-finger tap into a two-finger one. */
-  const dest = pmGestureAction(pmMode, n);
+  const dest = pmGestureAction(g.mode, n);
   if (!dest) return;
-  pmLearned(pmMode === "book" ? "spine.pm.three" : "spine.pm.gestures");
+  pmLearned(g.mode === "book" ? "spine.pm.three" : "spine.pm.gestures");
   if (dest === "reading") {
-    if (pmMode === "book") pmHideFsControls();
+    if (g.mode === "book") pmHideFsControls();
     pmEnterReading();
   } else if (dest === "book") pmEnterBook();
   else pmExitToNormal();
@@ -7467,8 +7467,12 @@ addEventListener("touchstart", e => {
   /* A stale half-gesture (missed touchend, long scroll) must not poison
      the next tap: start fresh if the last one is old or already moved. */
   if (pmTap && (now - pmTap.start > 1200 || pmTap.moved)) pmTap = null;
+  /* Snapshot the mode the gesture started in: the destination is
+     decided by that mode and the max finger count, once, when the
+     last finger lifts — never by a mode some other handler moved
+     us into mid-gesture. */
   if (!pmTap) pmTap = { max: 0, start: now, land: [], pts: new Map(),
-                        moved: false, end: 0 };
+                        moved: false, end: 0, mode: pmMode };
   pmTap.max = Math.max(pmTap.max, e.touches.length);
   for (const t of e.touches) {
     if (!pmTap.pts.has(t.identifier)) {
