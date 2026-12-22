@@ -6189,9 +6189,14 @@ addEventListener("touchstart", e => {
  * reading, two fingers go back and three fingers (or a tap on the
  * chapter/page pill) enter fullscreen; in fullscreen, two or three
  * fingers leave. The book button and the tap-centre
- * pill are the visible exits. Reading ahead never moves the playhead:
- * position here is a word index (pmAnchor), separate from audio time, so
- * exiting returns to the paused listening word exactly.
+ * pill are the visible exits. Position syncs by timestamp (1.1.84):
+ * a settled page turn commits the first word of the left page (spread)
+ * or the page (single) — its timestamp becomes the saved/synced resume
+ * position and the paused audio seeks there, so desktop (no reading
+ * mode) and pressing play after exit both continue from the page.
+ * Entry alone never commits, so a mid-page listening word is not lost
+ * to the page start; cancelled turns commit nothing. Leaving the
+ * reading column commits its anchor word the same way.
  *
  * Nothing here lays out the whole book. The reading column renders a
  * window of chunks around the anchor and extends/trims as you scroll;
@@ -6357,6 +6362,7 @@ function pmCaptureEntry() {
     idx: nowIdx, w: innerWidth, h: innerHeight,
   };
   pmAnchor = Math.max(0, nowIdx >= 0 ? nowIdx : wordAt(audio.currentTime));
+  pmCommittedWord = -1;   // new reading session, new dedupe
   /* Reading is not listening: narration pauses where it is, and the
      anchor is that word. stopPlaying() also saves the position. */
   if (wantPlaying || !audio.paused) stopPlaying();
@@ -6379,6 +6385,9 @@ function pmEnterReading() {
   pmPaintButton();
   pmKeepAwake(true);
   pmRenderReading(pmAnchor);
+  /* The scroll hit-test can nudge the anchor on entry; remember where
+     it landed so leaving without scrolling commits nothing. */
+  if (pmEntry) { pmEntry.readAnchor = pmAnchor; pmEntry.readAt = Date.now(); }
   pmPaintWhere();
   pmHint($("pmToast"), "spine.pm.gestures",
          "<b>Two fingers</b> back · <b>three fingers</b> or tap the pill for fullscreen");
@@ -6451,8 +6460,76 @@ function pmEnterBook() {
   }
 }
 
+/* Commit a reading word as the listening position: seek the paused
+   audio to its timestamp, save it, and push it through the same quiet
+   sync listening uses — no autoplay, ever. Deduped so relayouts and
+   repeated exits do not spam the sync service. */
+let pmCommittedWord = -1;
+function pmCommitWord(wordIdx) {
+  if (!book || !pmWords || wordIdx == null) return;
+  const w = pmWords[wordIdx];
+  if (!w || wordIdx === pmCommittedWord) return;
+  pmCommittedWord = wordIdx;
+  pmAnchor = wordIdx;
+  const t = w.s;
+  book.position = t;
+  browseT = t;
+  if (audio.readyState >= 1) {
+    audio.currentTime = t;
+    try { updateTimeline(t); setBar(t); pushMediaState(); } catch (e) {}
+    savePosition();           // local save is immediate, every settle
+    pmScheduleSync();         // network push coalesced, see below
+  } else {
+    /* Metadata not in yet: remember the seek for when it lands, and
+       save/sync the timestamp directly (savePosition would read the
+       element's stale currentTime). */
+    seekWhenReady(t, false);
+    const id = book.id;
+    positionSaveQueue = positionSaveQueue.then(() =>
+      api(`/api/position/${id}`, { t })).catch(() => ({}));
+    pmScheduleSync();
+  }
+}
+/* Sync coalescing: turning pages must not mean a network push per
+   page. The local position save above is immediate; the quiet-sync
+   push runs at most once per 10s while reading (rapid turns fold
+   into the pending push, which reads the latest saved position),
+   and flushes on leaving reading/book mode or hiding the app. */
+let pmSyncTimer = null, pmSyncDirty = false, pmSyncLast = 0;
+function pmScheduleSync() {
+  pmSyncDirty = true;
+  const wait = 10000 - (Date.now() - pmSyncLast);
+  if (wait <= 0) { pmFlushSync(); return; }
+  if (!pmSyncTimer) pmSyncTimer = setTimeout(() => {
+    pmSyncTimer = null; pmFlushSync();
+  }, wait);
+}
+function pmFlushSync() {
+  if (pmSyncTimer) { clearTimeout(pmSyncTimer); pmSyncTimer = null; }
+  if (!pmSyncDirty) return;
+  pmSyncDirty = false;
+  pmSyncLast = Date.now();
+  /* Same path as pausing: saves (already saved) then quietSync,
+     refreshing sync info first if it has not loaded yet. */
+  try {
+    if (pendingStart !== null) quietSync();  // position already queued
+    else syncPlaybackPosition();
+  } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pmFlushSync();
+});
+addEventListener("pagehide", pmFlushSync);
+/* The page position: first word of the left page in a spread, first
+   word of the page single — pmCur is always that page. */
+function pmCommitPage() {
+  const page = pmPages[pmCur];
+  if (page) pmCommitWord(page.start);
+}
+
 function pmExitToNormal(silent) {
   if (pmMode === "normal") return;
+  const wasMode = pmMode;
   pmExitImmersive();
   pmMode = "normal";
   pmCancelTurn();
@@ -6471,8 +6548,16 @@ function pmExitToNormal(silent) {
   pmKeepAwake(app.classList.contains("reading"));
   const entry = pmEntry;
   pmEntry = null;
-  if (silent || !book) return;      // a different book is opening
-  /* Back to the paused listening word. Skip the snap when nothing moved
+  if (silent || !book) { pmFlushSync(); return; }  // new book opening
+  /* Leaving the reading column commits where you scrolled to. Book
+     mode already committed on each settled turn; exiting it with no
+     turn must not drag a mid-page listening word back to page start. */
+  if (wasMode === "reading"
+      && (!entry || pmAnchor !== (entry.readAnchor ?? entry.idx)))
+    pmCommitWord(pmAnchor);
+  pmFlushSync();   // leaving reading/book: push the final page now
+  /* Back to the listening word (the page position, if reading
+     moved it). Skip the snap when nothing moved
      (same playhead word, same viewport) — the 1.1.70 rule; restoring the
      saved scroll offset is not a snap, it is where the page already was.
      A playhead that moved while reading (media keys, another device)
@@ -6500,7 +6585,7 @@ function pmExitToNormal(silent) {
 function pmJumpToTime(t) {
   pmBuildWords();
   pmAnchor = Math.max(0, Math.min(wordAt(t), pmWords.length - 1));
-  if (pmMode === "book") pmLayoutBook(pmAnchor);
+  if (pmMode === "book") { pmLayoutBook(pmAnchor); pmCommitPage(); }
   else if (pmMode === "reading") { pmRenderReading(pmAnchor); pmPaintWhere(); }
 }
 
@@ -6606,6 +6691,10 @@ $("pmScroll").addEventListener("scroll", () => {
     const w = el && el.closest && el.closest(".pm-w[data-i]");
     if (w) {
       pmAnchor = +w.dataset.i;
+      /* Entry's programmatic scroll settles over a few frames; anchor
+         moves in that window are not the reader scrolling. */
+      if (pmEntry && Date.now() - (pmEntry.readAt || 0) < 800)
+        pmEntry.readAnchor = pmAnchor;
       pmPaintWhere();   // chapter + simulated page, live; no-op if same
     }
   });
@@ -7119,6 +7208,7 @@ function pmFinishLeaf(t, complete, fromP, velocity) {
       pmCur = t.target;
       pmEnsurePages();
       pmRenderBook(true);
+      pmCommitPage();   // settled turn: left/single page start syncs
     }
   };
   requestAnimationFrame(stepFn);
@@ -7140,6 +7230,7 @@ function pmTurn(dir, cornerY) {
       if (epoch !== pmTurnEpoch) return;
       pmCur = target;
       pmRenderBook(); pmEnsurePages(); pmRenderBook();
+      pmCommitPage();
       spread.style.opacity = "1";
       setTimeout(() => { if (epoch === pmTurnEpoch) { spread.style.transition = ""; pmTurning = false; $("pmBook").classList.remove("pm-turning"); } }, 170);
     }, 170);
@@ -7458,7 +7549,7 @@ function pmPaintGlasses(button, status) {
 pmPaintButton();
 window.SpinePageMode = {
   enter: pmEnterReading, fullscreen: pmEnterBook, exit: pmExitToNormal,
-  turn: pmTurn, classifyTap: pmClassifyTap, gestureAction: pmGestureAction,
+  turn: pmTurn, commitPage: pmCommitPage, classifyTap: pmClassifyTap, gestureAction: pmGestureAction,
   curlGeometry: pmCurlGeometry, cornerFromDrag: pmCornerFromDrag,
   snapMs: () => 0, // live DOM text, no snapshot
   shadeAt: pmShadeAt,
