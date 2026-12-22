@@ -6708,12 +6708,12 @@ function pmSafeInsets() {
   return { t: px("--safe-t"), b: px("--safe-b") };
 }
 
-/* Fullscreen top height: status row (max(safe-t,34) — clock,
-   icons, cover-screen camera), the hairline divider under it,
-   then a 26px running-head row below the line. Mirrors
-   --pm-strip + --pm-head in CSS; drag/tap Y coords subtract
-   this to land in stage space. */
-function pmStripH() { return Math.max(pmSafeInsets().t, 34) + 26; }
+/* Fullscreen top height: the status row only (max(safe-t,34) —
+   clock, icons, cover-screen camera). The hairline divider
+   closes it and the page starts at that line, running head
+   printed on the page below it. Mirrors --pm-strip in CSS;
+   drag/tap Y coords subtract this to land in stage space. */
+function pmStripH() { return Math.max(pmSafeInsets().t, 34); }
 
 function pmLayoutBook(anchor) {
   pmCancelTurn();
@@ -6721,8 +6721,8 @@ function pmLayoutBook(anchor) {
   const safe = pmSafeInsets();
   pmSpread = w >= 680;
   pmPageW = pmSpread ? w / 2 : w;   // no centre spine line to reserve
-  /* Top: status row, hairline divider, running heads below the
-     line. Mirrors --pm-strip + --pm-head. */
+  /* Top: status row and its hairline divider; the page starts
+     at the line. Mirrors --pm-strip. */
   const strip = pmStripH();
   pmPageH = Math.max(200, h - strip - safe.b);
   const spread = $("pmSpread");
@@ -6788,6 +6788,7 @@ function pmRenderBook(keepPages = false) {
 let pmActiveLeaf = null, pmTurnEpoch = 0;
 function pmClearLeaf(t, complete) {
   if (!t) return;
+  $("pmBook").classList.remove("pm-turning");
   t.front.style.clipPath = "";
   t.sheens[0].remove();
   if (complete) {
@@ -6800,6 +6801,7 @@ function pmClearLeaf(t, complete) {
 
 function pmCancelTurn() {
   pmTurnEpoch++;
+  $("pmBook").classList.remove("pm-turning");
   pmClearLeaf(pmActiveLeaf, false);
   pmDrag = null;
   pmTurning = false;
@@ -6941,6 +6943,7 @@ function pmBuildLeaf(dir, cornerY) {
   const foldlight = document.createElement("div");
   foldlight.className = "pm-foldlight";
   spread.appendChild(foldlight);
+  $("pmBook").classList.add("pm-turning");   // heads fade with the sheet
   const t = { dir, target, front, back, under, opposite, foldlight,
               cast, els: [cast, back, foldlight],
               sheens: [front.lastElementChild, back.lastElementChild],
@@ -7071,6 +7074,7 @@ function pmTurn(dir, cornerY) {
     const target = pmCur + dir * (pmSpread ? 2 : 1);
     if (target < 0 || target >= pmPages.length) return false;
     pmTurning = true;
+    $("pmBook").classList.add("pm-turning");
     const spread = $("pmSpread");
     const epoch = pmTurnEpoch;
     spread.style.transition = "opacity .16s ease";
@@ -7080,7 +7084,7 @@ function pmTurn(dir, cornerY) {
       pmCur = target;
       pmRenderBook(); pmEnsurePages(); pmRenderBook();
       spread.style.opacity = "1";
-      setTimeout(() => { if (epoch === pmTurnEpoch) { spread.style.transition = ""; pmTurning = false; } }, 170);
+      setTimeout(() => { if (epoch === pmTurnEpoch) { spread.style.transition = ""; pmTurning = false; $("pmBook").classList.remove("pm-turning"); } }, 170);
     }, 170);
     return true;
   }

@@ -3052,27 +3052,40 @@ button.import-row{
   --pm-shade:rgba(0,0,0,.55);
   --pm-shade-soft:rgba(0,0,0,.16);
   --pm-strip:max(var(--safe-t),34px);
+  /* The page itself starts at the divider line under the status
+     row; the running head is printed on the page, dropped a
+     little below the line (1.1.79). */
   --pm-head:26px;
+  --pm-head-drop:10px;
 }
 :root[data-theme="light"] .pm-book{
   --pm-shade:rgba(60,50,30,.28);
   --pm-shade-soft:rgba(60,50,30,.10)}
 .pm-strip{position:absolute;left:0;right:0;top:0;z-index:65;
-  height:calc(var(--pm-strip) + var(--pm-head));pointer-events:none}
+  height:calc(var(--pm-strip) + var(--pm-head-drop) + var(--pm-head));
+  pointer-events:none}
 .pm-strip::before{content:"";position:absolute;left:0;right:0;
   top:var(--pm-strip);border-top:1px solid var(--hair)}
-.pm-head{position:absolute;top:var(--pm-strip);height:var(--pm-head);
+.pm-head{position:absolute;
+  top:calc(var(--pm-strip) + var(--pm-head-drop));height:var(--pm-head);
   display:flex;align-items:center;justify-content:center;
   padding:2px 38px 0;box-sizing:border-box;
   font-family:var(--ui);font-size:9.5px;letter-spacing:.18em;
   text-transform:uppercase;color:var(--muted);opacity:.8;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:opacity .18s ease}
+/* The head is printed on the page now, so it leaves with the
+   sheet: fade it while a leaf is turning rather than letting
+   the flap slide underneath stationary type. */
+.pm-book.pm-turning .pm-head{opacity:0}
 .pm-head-l{left:0;right:0}
 .pm-head-r{display:none}
 .pm-book.pm-is-spread .pm-head-l{right:50%}
 .pm-book.pm-is-spread .pm-head-r{display:flex;left:50%;right:0}
+/* The page runs all the way up to the divider line — leaf top
+   edge included; no dead band between line and sheet. */
 .pm-stage{position:absolute;left:0;right:0;
-  top:calc(var(--pm-strip) + var(--pm-head));bottom:var(--safe-b)}
+  top:var(--pm-strip);bottom:var(--safe-b)}
 .pm-spread{position:relative;display:flex;width:100%;height:100%;
   perspective:1500px}
 .pm-slot{position:relative;background:var(--pm-page);overflow:hidden;flex:none}
@@ -3089,7 +3102,7 @@ button.import-row{
 .pm-spread.pm-single .pm-slot::after{display:none}
 .pm-spine{display:none}
 .pm-page{
-  position:absolute;inset:0;padding:30px 38px 48px;overflow:hidden;
+  position:absolute;inset:0;padding:46px 38px 48px;overflow:hidden;
   font-family:var(--read);font-size:18.5px;line-height:1.72;
   color:var(--text);background:var(--pm-page);box-sizing:border-box;
 }
@@ -3162,7 +3175,7 @@ button.import-row{
 
 @media (max-width:660px){
   .pm-col{font-size:20px;line-height:1.85;padding:26px 20px 116px}
-  .pm-page{padding:40px 24px 44px;font-size:17.5px}
+  .pm-page{padding:52px 24px 44px;font-size:17.5px}
   .pm-runhead{left:24px;right:24px}
   .pm-toast{bottom:80px}
 }
