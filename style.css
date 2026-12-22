@@ -3032,28 +3032,35 @@ button.import-row{
 .pm-fs-toast{bottom:calc(26px + var(--safe-b));z-index:70}
 
 /* fullscreen book: just the book, edge to edge, no chrome. The page
-   background runs under the status bar, but a protected strip — the
-   same pattern the old reading mode uses (.app.reading .reader's
-   --safe-t margin + hairline, Android supplies --safe-t/b from native
-   system-bar insets) — keeps book text clear of time/wifi/battery.
-   When requestFullscreen() succeeds the insets collapse to zero and
-   the strip goes with them. */
+   background runs continuous under the status bar; the top strip
+   is only padding protecting that area (Android supplies
+   --safe-t/b from native system-bar insets) — no divider line.
+   The centred chapter head sits in the strip, clear of the status
+   icons either side. When requestFullscreen() succeeds the insets
+   collapse and the strip settles to its 34px minimum padding. */
 .pm-book{
   position:fixed;inset:0;z-index:60;background:var(--panel);
   overflow:hidden;touch-action:none;
   --pm-page:var(--panel);
+  /* backside paper: a whisper above page value, theme-aware —
+     a white wash here turned the dark flap into a gray slab */
+  --pm-back:#3A352D;
   --pm-shade:rgba(0,0,0,.55);
   --pm-shade-soft:rgba(0,0,0,.16);
+  --pm-strip:max(var(--safe-t),34px);
 }
-:root[data-theme="light"] .pm-book{--pm-shade:rgba(60,50,30,.28);
+:root[data-theme="light"] .pm-book{--pm-back:#F7F3EA;
+  --pm-shade:rgba(60,50,30,.28);
   --pm-shade-soft:rgba(60,50,30,.10)}
-.pm-book::before{
-  content:"";position:absolute;left:0;right:0;top:0;
-  height:var(--safe-t);background:var(--pm-page);
-  border-bottom:1px solid var(--hair);z-index:65;pointer-events:none;
-}
+.pm-striphead{position:absolute;left:0;right:0;top:0;z-index:65;
+  height:var(--pm-strip);display:flex;align-items:center;
+  justify-content:center;padding:0 118px;box-sizing:border-box;
+  font-family:var(--ui);font-size:9.5px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--muted);opacity:.8;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  pointer-events:none}
 .pm-stage{position:absolute;left:0;right:0;
-  top:var(--safe-t);bottom:var(--safe-b)}
+  top:var(--pm-strip);bottom:var(--safe-b)}
 .pm-spread{position:relative;display:flex;width:100%;height:100%;
   perspective:1500px}
 .pm-slot{position:relative;background:var(--pm-page);overflow:hidden;flex:none}
@@ -3070,26 +3077,23 @@ button.import-row{
 .pm-spread.pm-single .pm-slot::after{display:none}
 .pm-spine{display:none}
 .pm-page{
-  position:absolute;inset:0;padding:44px 38px 48px;overflow:hidden;
+  position:absolute;inset:0;padding:30px 38px 48px;overflow:hidden;
   font-family:var(--read);font-size:18.5px;line-height:1.72;
   color:var(--text);background:var(--pm-page);box-sizing:border-box;
 }
 .pm-page .pm-p{margin:0 0 .95em;text-align:justify;hyphens:auto}
 .pm-page .pm-chap-head{margin:6px 0 26px}
 .pm-page .pm-chap-name{font-size:25px}
-.pm-runhead{
-  position:absolute;top:15px;left:38px;right:38px;display:flex;
-  justify-content:space-between;gap:24px;font-family:var(--ui);
-  font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;
-  color:var(--muted);opacity:.75;
-}
+/* Per-page running heads retired — the centred strip head above
+   the stage carries the chapter now, one across the spread. */
+.pm-runhead{display:none}
 .pm-runhead span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pm-chapter-page .pm-runhead{display:none}
 .pm-folio{
   position:absolute;left:0;right:0;bottom:16px;text-align:center;
   font-family:var(--data);font-size:11px;color:var(--muted);
 }
-/* Corner peel: front page clipped at the curved fold, triangular
+/* Corner peel: front page clipped at the fold, triangular
    flap backside reflected across the diagonal bend axis (see
    pmCurlGeometry). Transform/clip-path/opacity only. */
 .pm-turn{
@@ -3098,41 +3102,34 @@ button.import-row{
 }
 .pm-turn.pm-front{background:var(--pm-page);overflow:hidden}
 .pm-turn.pm-back{overflow:hidden;transform-origin:0 0;
-  /* backside paper sits lighter than the printed front */
-  background:linear-gradient(rgba(255,255,255,.20),rgba(255,255,255,.20)),
-    var(--pm-page)}
-.pm-turn .pm-back-inner{position:absolute;inset:0;transform:scaleX(-1);
-  background:var(--pm-page);overflow:hidden;opacity:var(--pm-back-op,1)}
+  background:var(--pm-back)}
+/* Mirror only in spread, where the back is a real next page that
+   must read correctly landed. Single-page show-through must stay
+   reversed — reflection + scaleX(-1) cancelled out (Astra). */
+.pm-turn .pm-back-inner{position:absolute;inset:0;
+  background:transparent;overflow:hidden;opacity:var(--pm-back-op,1)}
+/* running heads/folios on the turning leaf stay muted — the landed
+   page re-renders at full strength, so they never need to shout */
+.pm-back-inner.pm-mirror{transform:scaleX(-1)}
+.pm-back-inner .pm-page{background:transparent}
+.pm-gl{position:absolute;left:0;top:0;z-index:7;pointer-events:none}
+.pm-back-inner .pm-runhead,.pm-back-inner .pm-folio{opacity:.3}
 .pm-sheen{position:absolute;inset:0;pointer-events:none;z-index:4}
 .pm-cast{position:absolute;top:0;z-index:5;pointer-events:none;
   transform-origin:0 0;will-change:transform,clip-path,opacity}
 .pm-foldlight{position:absolute;z-index:5;pointer-events:none;
-  transform-origin:0 0;will-change:transform,opacity;filter:blur(6px);
-  background:linear-gradient(to bottom,rgba(0,0,0,.34),transparent);
+  transform-origin:0 0;will-change:transform,opacity;filter:blur(16px);
+  background:linear-gradient(to bottom,rgba(0,0,0,.38),transparent 85%);
   /* shadow fades at the fold ends, strongest mid-peel */
   -webkit-mask-image:linear-gradient(to right,transparent,#000 16%,#000 84%,transparent);
   mask-image:linear-gradient(to right,transparent,#000 16%,#000 84%,transparent)}
-.pm-crest{position:absolute;z-index:8;pointer-events:none;height:10px;
-  margin-top:-5px;transform-origin:0 50%;will-change:transform,opacity;
-  filter:blur(5px);
-  background:linear-gradient(to right,transparent,
-    rgba(255,255,255,.55),transparent);
+.pm-crest{position:absolute;z-index:8;pointer-events:none;height:36px;
+  margin-top:-18px;transform-origin:0 50%;will-change:transform,opacity;
+  filter:blur(18px);
+  background:linear-gradient(to bottom,transparent,
+    rgba(255,255,255,.34),transparent);
   -webkit-mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent);
   mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent)}
-/* Bending strips of the curling sheet: clipped bands of the page,
-   rotate3d'd onto the cylinder; faces flip at edge-on. */
-.pm-strip{position:absolute;top:0;z-index:7;pointer-events:none;
-  overflow:hidden;background:var(--pm-page);
-  will-change:transform,clip-path,opacity}
-.pm-strip-face{position:absolute;inset:0;overflow:hidden;
-  background:var(--pm-page)}
-.pm-strip-face.pm-strip-back{
-  background:linear-gradient(rgba(255,255,255,.20),rgba(255,255,255,.20)),
-    var(--pm-page)}
-.pm-strip-face .pm-back-inner{position:absolute;inset:0;
-  transform:scaleX(-1);background:var(--pm-page);overflow:hidden;
-  opacity:var(--pm-back-op,1)}
-.pm-strip-shade{position:absolute;inset:0;pointer-events:none;z-index:4}
 .pm-probe{position:absolute;left:-9999px;top:0;visibility:hidden;
   pointer-events:none}
 
