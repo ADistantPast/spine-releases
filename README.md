@@ -454,9 +454,9 @@ when native code did not change.
 
 ### Current state (2026-12-21) — update this when it changes
 
-- Latest stable release: **1.1.80** (Android interface-only update; the APK
+- Latest stable release: **1.1.81** (Android interface-only update; the APK
   remains 1.1.64). Previews 1.1.65 (code 84) and 1.1.66 (code 85) exist as
-  pre-releases, so the next version is **1.1.81** and the next Android
+  pre-releases, so the next version is **1.1.82** and the next Android
   `versionCode` is **86**.
 - The 1.1.67 sync-orb toolbar layout change, the 1.1.68 top-bar
   right-padding fix, the 1.1.69 vertical segbar padding fix, the
@@ -485,12 +485,18 @@ when native code did not change.
   on the page a little lower, heads fade while a leaf turns), and
   the 1.1.80 top-bar treatment (the status bar a shade darker than
   the page so it reads recessed behind the sheet, the divider line
-  moved down to close the bar, page and peel below it) are
+  moved down to close the bar, page and peel below it), and the
+  1.1.81 layer-order fix (the bar's colour layer moved to the very
+  bottom of the fullscreen book, under the page stage, so a turning
+  leaf paints over the bar and its divider line instead of being
+  cut off at it; a top corner now rises into the bar area, capped
+  on-screen, in both the tap arc and drag tracking, while at rest
+  the page still starts below the line) are
   published for Android
   (interface zips built from the 1.1.64 APK interface); all but the
   segbar rule and the Bluetooth button — which exist only in the
   Android interface copy — are also in this repo's web reader
-  (`shelf.js`/`sw.js` at 1.1.80). None has
+  (`shelf.js`/`sw.js` at 1.1.81). None has
   been applied to the desktop interface copy, and none of these releases
   carries a desktop zip, so Windows sees no interface change in them.
 - Android Auto does not list Spine: the APK has a media session but no car

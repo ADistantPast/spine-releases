@@ -6710,10 +6710,11 @@ function pmSafeInsets() {
 
 /* Fullscreen top height: the darker status bar (status row
    max(safe-t,34) — clock, icons, cover-screen camera — plus
-   10px breathing room) closed by the hairline divider; the
-   page starts below that line, running head printed on the
-   page. Mirrors --pm-bar in CSS; drag/tap Y coords subtract
-   this to land in stage space. */
+   10px breathing room) closed by the hairline divider; at rest
+   the page starts below that line, running head printed on
+   the page, while a turning top corner may rise into the bar
+   area over it (see pmArcOffset). Mirrors --pm-bar in CSS;
+   drag/tap Y coords subtract this to land in stage space. */
 function pmStripH() { return Math.max(pmSafeInsets().t, 34) + 10; }
 
 function pmLayoutBook(anchor) {
@@ -6886,14 +6887,42 @@ const pmPolyCSS = (poly, x0) => poly.length
 function pmArc(W, H, p) {
   return Math.min(W * 0.35, H * 0.21) * Math.sin(Math.PI * p) * (1 - p * p);
 }
+/* Signed Y offset of the held corner from its home corner along
+   the tap arc. A bottom corner bows up into the page as before.
+   A top corner rises the other way — above the page top, into
+   the bar area and over its divider line, so the reflected flap
+   crosses the line uncut instead of stopping at it (the bar's
+   colour layer sits under the stage; the clock/icons are
+   system-drawn over the WebView and stay legible). The rise is
+   capped 8px short of the screen top: stage space starts at
+   the line, so the cap is the bar height less that margin. */
+function pmArcOffset(W, H, p, top) {
+  if (!top) return -pmArc(W, H, p);
+  const cap = Math.max(0, pmStripH() - 8);
+  return -cap * Math.sin(Math.PI * Math.max(0, Math.min(1, p)));
+}
 function pmCornerFromDrag(corner, grab, finger, dir, x0, W, H) {
   const travel = Math.max(0, Math.min(2 * W, dir * (grab.x - finger.x)));
-  const p = travel / (2 * W), sign = corner.y === 0 ? 1 : -1;
+  const p = travel / (2 * W), top = corner.y === 0;
   const arc = pmArc(W, H, p);
+  if (top) {
+    /* Dragging a top corner: the arc already carries it up over
+       the bar; the finger's vertical travel nudges it from
+       there, damped — pull down and it settles toward the page,
+       pull up and it stops at the same on-screen cap as the tap
+       arc, never off the top of the screen. */
+    const cap = Math.max(0, pmStripH() - 8);
+    const downCap = Math.min(
+      Math.sqrt(Math.max(0, travel * (2 * W - travel))),
+      H * 0.48, travel * 0.85, (2 * W - travel) * 0.85);
+    const y = pmArcOffset(W, H, p, true) + (finger.y - grab.y) * 0.5;
+    return { x: corner.x - dir * travel,
+             y: Math.max(-cap, Math.min(downCap, y)) };
+  }
   const rise = Math.min(Math.sqrt(Math.max(0, travel * (2 * W - travel))),
     H * 0.48, travel * 0.85, (2 * W - travel) * 0.85,
-    Math.max(arc * 0.32, arc * 0.72 + sign * (finger.y - grab.y) * 0.65));
-  return { x: corner.x - dir * travel, y: corner.y + sign * rise };
+    Math.max(arc * 0.32, arc * 0.72 - (finger.y - grab.y) * 0.65));
+  return { x: corner.x - dir * travel, y: corner.y - rise };
 }
 
 /* The turning sheet and where its corner starts. Forward: right page
@@ -6955,8 +6984,9 @@ function pmBuildLeaf(dir, cornerY) {
 }
 
 /* p is corner travel over the full 2W journey. Without a drag point
-   the corner arcs: across, lifting toward mid-height and settling —
-   the Apple path, not a straight hinge sweep. */
+   the corner arcs: a bottom corner lifts toward mid-height and
+   settles; a top corner rises over the bar and settles back to
+   the line — not a straight hinge sweep either way. */
 function pmLeafProgress(t, p, point) {
   t.p = p;
   const W = t.w, H = t.h;
@@ -6964,8 +6994,7 @@ function pmLeafProgress(t, p, point) {
   if (point) { dx = point.x; dy = point.y; }
   else {
     dx = t.corner.x - t.dir * 2 * W * p;
-    const arcY = pmArc(W, H, p);
-    dy = t.top ? arcY : H - arcY;
+    dy = t.corner.y + pmArcOffset(W, H, p, t.top);
     if (p >= 1) dy = t.corner.y;
   }
   const lift = Math.sin(Math.PI * p);
@@ -7050,11 +7079,12 @@ function pmFinishLeaf(t, complete, fromP, velocity) {
     const e = startPoint ? 1 - (1 - k) ** 2 : k * k * (3 - 2 * k);
     const p = fromP + (toP - fromP) * e;
     if (startPoint && k < 1) {
-      const sign = t.top ? 1 : -1;
-      const offset = startPoint.y - t.corner.y - sign * pmArc(t.w, t.h, fromP);
+      const offset = startPoint.y - t.corner.y
+        - pmArcOffset(t.w, t.h, fromP, t.top);
       pmLeafProgress(t, p, {
         x: t.corner.x - t.dir * 2 * t.w * p,
-        y: t.corner.y + sign * pmArc(t.w, t.h, p) + offset * (1 - e) });
+        y: t.corner.y + pmArcOffset(t.w, t.h, p, t.top)
+          + offset * (1 - e) });
     } else pmLeafProgress(t, p);
     if (k < 1) { requestAnimationFrame(stepFn); return; }
     pmClearLeaf(t, complete);

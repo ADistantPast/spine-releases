@@ -3037,8 +3037,12 @@ button.import-row{
    the system-bar area (Android supplies --safe-t/b from native
    insets). The 1px --hair divider the listening top bar carries
    sits at the bar's bottom edge, moved down a little below the
-   status row to close the bar; the page starts under that line.
-   Below it, printed on the page, a 26px running-head row:
+   status row to close the bar; at rest the page starts under
+   that line. The bar's colour layer is the bottom layer of the
+   book (1.1.81): a turning leaf paints over the bar and its
+   line, never cut off by them — only the system-drawn clock
+   and icons, above the WebView entirely, stay over the sheet.
+   Below the line, printed on the page, a 26px running-head row:
    chapter centred on a single page; in a spread, chapter over
    the left page and the page number over the right, classic
    book heads — clear of the Fold cover-screen camera, which
@@ -3055,9 +3059,9 @@ button.import-row{
   --pm-shade-soft:rgba(0,0,0,.16);
   --pm-strip:max(var(--safe-t),34px);
   /* Bar = status row + a little breathing room, then the line.
-     The page starts below the line; the running head is printed
-     on the page, dropped a little below it. Bar tint: one step
-     darker than the page in both themes, paper-like. */
+     At rest the page starts below the line; the running head is
+     printed on the page, dropped a little below it. Bar tint:
+     one step darker than the page in both themes, paper-like. */
   --pm-bar:calc(var(--pm-strip) + 10px);
   --pm-bar-bg:var(--field);
   --pm-head:26px;
@@ -3067,14 +3071,20 @@ button.import-row{
   --pm-bar-bg:var(--field-2);
   --pm-shade:rgba(60,50,30,.28);
   --pm-shade-soft:rgba(60,50,30,.10)}
-.pm-strip{position:absolute;left:0;right:0;top:0;z-index:65;
+/* No stacking context here (z-index:auto): the strip's children
+   layer individually inside .pm-book — bar background at the
+   very bottom, page stage over it, running heads over the page
+   at rest. A z-index on the strip itself would lift the whole
+   bar over the turning leaf and slice it at the line. */
+.pm-strip{position:absolute;left:0;right:0;top:0;z-index:auto;
   height:calc(var(--pm-bar) + var(--pm-head-drop) + var(--pm-head));
   pointer-events:none}
-/* The darker bar and its closing line, as one layer. */
+/* The darker bar and its closing line, as one layer — the
+   bottom layer of the book, under the page. */
 .pm-strip::before{content:"";position:absolute;left:0;right:0;top:0;
-  height:var(--pm-bar);background:var(--pm-bar-bg);
+  z-index:1;height:var(--pm-bar);background:var(--pm-bar-bg);
   border-bottom:1px solid var(--hair)}
-.pm-head{position:absolute;
+.pm-head{position:absolute;z-index:3;
   top:calc(var(--pm-bar) + var(--pm-head-drop));height:var(--pm-head);
   display:flex;align-items:center;justify-content:center;
   padding:2px 38px 0;box-sizing:border-box;
@@ -3090,10 +3100,11 @@ button.import-row{
 .pm-head-r{display:none}
 .pm-book.pm-is-spread .pm-head-l{right:50%}
 .pm-book.pm-is-spread .pm-head-r{display:flex;left:50%;right:0}
-/* The page runs all the way up to the divider line under the
-   bar — leaf top edge included; no dead band between line and
-   sheet. */
-.pm-stage{position:absolute;left:0;right:0;
+/* At rest the page runs all the way up to the divider line
+   under the bar — no dead band between line and sheet. The
+   stage layers over the bar background, so a turning leaf
+   rising into the bar area paints over bar and line alike. */
+.pm-stage{position:absolute;left:0;right:0;z-index:2;
   top:var(--pm-bar);bottom:var(--safe-b)}
 .pm-spread{position:relative;display:flex;width:100%;height:100%;
   perspective:1500px}
