@@ -60,6 +60,7 @@
              Left of the segmented bar: out on the right it was setting the
              row's end, and the tabs sit better against their own width.
              Filled from SUN_ICON / MOON_ICON so each is drawn once. -->
+        <button class="btn ghost icon-btn toolbar-icon" type="button" id="btnBookMode" title="Reading mode" aria-label="Reading mode" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-1.8-1.6-4.2-2.4-7-2.4v14c2.8 0 5.2.8 7 2.4 1.8-1.6 4.2-2.4 7-2.4v-14c-2.8 0-5.2.8-7 2.4Z"/><path d="M12 6v14"/></svg></button>
         <button class="btn ghost icon-btn toolbar-icon theme-btn" id="btnTheme" title="Switch to light">
           <span class="ico-sun"></span><span class="ico-moon"></span>
         </button>
@@ -114,6 +115,37 @@
 
     <section class="lyric" id="lyricView">
       <div class="lyric-lines" id="lyricLines"></div>
+    </section>
+
+    <!-- Page mode: reading (webtoon scroll, top section stays, lower
+         pill) and fullscreen book (just the book, edge to edge).
+         Filled and driven by the page-mode module at the end of app.js. -->
+    <section class="pm-reading" id="pmReading" hidden>
+      <div class="pm-scroll" id="pmScroll"><div class="pm-col" id="pmCol"></div></div>
+      <div class="pm-toast" id="pmToast"></div>
+      <footer class="pm-barwrap">
+        <div class="pm-bar">
+          <span class="pm-where" id="pmWhere"></span>
+          <button class="pm-pill-btn" type="button" id="pmFullscreen"
+                  title="Fullscreen book view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5m0 8v5h-5M3 16v5h5"/></svg>Fullscreen</button>
+        </div>
+      </footer>
+    </section>
+
+    <section class="pm-book" id="pmBook" hidden>
+      <div class="pm-stage" id="pmStage">
+        <div class="pm-spread" id="pmSpread">
+          <div class="pm-slot pm-left" id="pmSlotL"></div>
+          <div class="pm-spine"></div>
+          <div class="pm-slot pm-right" id="pmSlotR"></div>
+        </div>
+      </div>
+      <div class="pm-toast pm-fs-toast" id="pmFsToast"></div>
+      <div class="pm-fs-controls" id="pmFsControls">
+        <span id="pmFsWhere"></span>
+        <button class="pm-fs-exit" type="button" id="pmExitFs"
+                title="Exit fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5H3m18-5v5h-5m0 8v5h5M3 16h5v5"/></svg>Exit</button>
+      </div>
     </section>
 
     <footer class="transport" id="transport" data-view="controls" hidden>

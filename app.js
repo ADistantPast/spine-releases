@@ -71,6 +71,7 @@ let autoScrollUntil = 0;
 let speedIdx = 2;
 let saveTimer = null;
 let compact = false;
+let pmMode = "normal";   // page mode: "normal" | "reading" | "book" (module at end of file)
 let lyricIdx = -1;
 let notePopMode = null;         // {kind:"new", s, e} | {kind:"edit", idx}
 let editingClock = false;       // the clock is a jump-to field while typing
@@ -284,19 +285,33 @@ $("btnImport").onclick = () => {
      already shows — so it cost the code box its place at the top for
      nothing. */
   $("drawerBody").innerHTML = `
-    <div class="code-entry">
-      <input id="codeIn" class="code-in" spellcheck="false" autocomplete="off"
-             autocapitalize="off" placeholder="0jhyvy-A7K2-M9QX-P4LT-N3RB">
-      <button class="btn" id="codeGo">Get the book</button>
+    <div class="group">
+      <p class="group-label">From a code</p>
+      <div class="card import-card">
+        <div class="code-entry">
+          <input id="codeIn" class="code-in" spellcheck="false" autocomplete="off"
+                 autocapitalize="off" placeholder="0jhyvy-A7K2-M9QX-P4LT-N3RB"
+                 aria-label="Book transfer code">
+          <button class="btn" id="codeGo">Get it</button>
+        </div>
+      </div>
+      <div id="recvBox"></div>
     </div>
-    <div id="recvBox"></div>
-    <button class="row stack" id="importAudioFolder">Open an audiobook folder</button>
-    <div class="row stack" id="addFromFile">
-      <span class="row-n">Or open a file</span>
-      <span class="row-sub">Choose an M4B, MP3, M4A, MP4, or Spine book. Select multiple tracks to make one audiobook.</span>
-    </div>
-    <p class="hint">Codes last about a day. The book travels encrypted — only
-      the code opens it. Nothing is uploaded from here.</p>`;
+    <div class="group">
+      <p class="group-label">From this device</p>
+      <div class="card">
+        <button class="row import-row" id="importAudioFolder">
+          <div class="row-main"><span class="row-title">Open an audiobook folder</span></div>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+        <button class="row import-row" id="addFromFile">
+          <div class="row-main"><span class="row-title">Open a file</span>
+            <span class="row-sub import-sub">M4B, MP3, M4A, MP4, or .spinebook —
+              select multiple tracks to make one audiobook</span></div>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+      </div>
+    </div>`;
 
   $("addFromFile").onclick = () => $("filePick").click();
   $("importAudioFolder").hidden = !("webkitdirectory" in $("folderPick"));
@@ -342,6 +357,7 @@ $("btnImport").onclick = () => {
 async function loadBook(id, startAt = "last") {
   const b = await api(`/api/book/${id}`);
   if (b.error) return toast(b.error);
+  if (pmMode !== "normal") pmExitToNormal(true);   // a new book opens in the normal reader
   book = b;
   $("placePins").replaceChildren();
   $("placePicker").hidden = true;
@@ -1324,6 +1340,7 @@ let lastSeenReturn = null;   // {bookId, idx, w, h, compact} at last frame
 function frame() {
   if (book) lastSeenReturn = { bookId: book.id, idx: nowIdx,
     w: innerWidth, h: innerHeight, compact };
+  if (pmMode !== "normal") return;   // reading/book: narration paused, the loop idles
   if (book && !audio.paused) {
     const t = audio.currentTime;
     // Driven by the playhead, never by the browse position: the lit chapter
@@ -1969,6 +1986,7 @@ const clampT = t => Math.max(0, Math.min(book.duration - 0.1, t || 0));
 /** A deliberate jump: the playhead really moves, and the view comes along. */
 function playFrom(t) {
   if (!book) return;
+  if (pmMode !== "normal") { pmJumpToTime(t); return; }   // a drawer/search jump moves the reading anchor, not the playhead
   t = clampT(t);
   audio.currentTime = t;
   follow = true;
@@ -2191,6 +2209,7 @@ function syncPlayButton() {
 }
 
 function startPlaying() {
+  if (pmMode !== "normal") pmExitToNormal();   // pressing play (media keys) leaves reading first
   wantPlaying = true;
   syncPlayButton();
   const p = audio.play();
@@ -2717,6 +2736,10 @@ function snapOnReturn() {
   if (!book) return;
   const startedAt = performance.now();
   reconcilePlayback();
+  if (pmMode !== "normal") {   // 1.1.70 rules: coalesced already; no re-snap, no forced layout while reading
+    autoScrollUntil = performance.now() + 2000;
+    return;
+  }
   const wasFollowing = follow;
   follow = true;
   browseT = audio.currentTime;
@@ -2756,6 +2779,10 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) scheduleSnapOnReturn();
 });
 addEventListener("pageshow", scheduleSnapOnReturn);
+/* Android calls this from onResume; visibilitychange never fires there
+   because the WebView is never paused. The cover-sync wrapper further
+   down wraps this, so it must be assigned before that runs. */
+window.SpineResumed = scheduleSnapOnReturn;
 
 
 function selectDock(view) {
@@ -3167,6 +3194,7 @@ function openDrawer(title) {
   $("drawerTitle").textContent = title;
   paintSeg(title);
   $("drawerBody").classList.remove("lib");
+  document.querySelectorAll(".status-menu").forEach(m => m.remove());
   drawer.classList.add("open");
   /* No scrim. It dimmed the page and — the part that actually mattered —
      took every pointer event over it, so with the drawer open the segments
@@ -3198,119 +3226,263 @@ function closeDrawer() {
 $("drawerClose").onclick = closeDrawer;
 scrim.onclick = closeDrawer;
 
+/* One overflow menu for every drawer row, in the status-menu's clothes:
+   fixed against its button so drawer scrolling cannot strand it, flipped
+   above when there is no room below, dismissed by the next click anywhere
+   else. An item with armLabel is destructive: the first press arms it
+   ("Sure? Delete", red), the second does it — the same two-press rule as
+   removing a book. keepOpen items (a progress label to watch) stay up. */
+function openRowMenu(anchor, items) {
+  closeStatusMenu();
+  const menu = document.createElement("div");
+  menu.className = "status-menu row-menu";
+  menu.setAttribute("role", "menu");
+  menu.innerHTML = items.map((it, i) =>
+    `<button class="status-opt${it.danger ? " danger" : ""}" data-i="${i}"
+             role="menuitem">${esc(it.label)}</button>`).join("");
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  const mw = menu.getBoundingClientRect().width;
+  const mh = menu.getBoundingClientRect().height;
+  menu.style.left = `${Math.max(8, Math.min(r.right - mw, innerWidth - mw - 8))}px`;
+  menu.style.top = (r.bottom + mh + 8 < innerHeight)
+    ? `${Math.max(8, r.bottom + 4)}px` : `${Math.max(8, r.top - mh - 4)}px`;
+  menu.onclick = e => e.stopPropagation();
+  menu.querySelectorAll("[data-i]").forEach(btn => btn.onclick = e => {
+    e.stopPropagation();
+    const it = items[+btn.dataset.i];
+    if (it.armLabel && !btn.dataset.armed) {
+      btn.dataset.armed = "1";
+      btn.textContent = it.armLabel;
+      btn.classList.add("armed");
+      return;
+    }
+    if (!it.keepOpen) closeStatusMenu();
+    it.onClick(btn);
+  });
+  setTimeout(() => document.addEventListener("click", closeStatusMenu,
+    { once: true }), 0);
+  return menu;
+}
+
+function openStatusMenu(anchor, id) {
+  closeStatusMenu();
+  const cur = (libraryItems.find(b => b.id === id) || {}).status || "";
+  const menu = document.createElement("div");
+  menu.className = "status-menu";
+  menu.innerHTML = STATUSES.map(([v, label]) =>
+    `<button class="status-opt${v === cur ? " on" : ""}${v ? " s-" + v : ""}" data-v="${v}">${label}</button>`
+  ).join("");
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  const h = menu.getBoundingClientRect().height;
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - menu.getBoundingClientRect().width - 8))}px`;
+  menu.style.top = (r.bottom + h + 8 < innerHeight) ? `${r.bottom + 4}px` : `${r.top - h - 4}px`;
+  menu.querySelectorAll("[data-v]").forEach(opt => opt.onclick = async ev => {
+    ev.stopPropagation();
+    const want = opt.dataset.v;
+    closeStatusMenu();
+    if (want === cur) return;
+    const res = await api(`/api/status/${id}`, { status: want });
+    const item = libraryItems.find(b => b.id === id);
+    if (item) item.status = res.status;
+    renderLibrary();
+  });
+  setTimeout(() => document.addEventListener("click", closeStatusMenu,
+    { once: true }), 0);
+}
+
 $("btnChapters").onclick = () => openChapters();
 
-const CHAPTER_EYE = false;   // see the note in the row builder below
-
-function openChapters(focusT) {
+/* 1.1.71: one container, title + start time, nothing else. The current
+   chapter is the pill — blue dot, semibold title, blue start time, one
+   slim progress line — and is scrolled into view on open. Rename, the
+   timeline eye and delete live behind the row's quiet "···" (also on
+   right-click / long-press), so touch is never stranded behind hover.
+   Own marks are plain rows: red now means destructive only. */
+function openChapters(focusT, opts = {}) {
   if (!book) return toast("Import a book first.");
-  if (!openDrawer("Chapters")) return;
   const body = $("drawerBody");
-  body.innerHTML =
-    `<p class="hint">Rename anything, delete what is wrong, and use <b>Mark here</b>
-      in the player to add your own. Chapters are detected on the computer,
-      before export — reopen there if you want different ones.</p>` +
+  const rerender = opts.rerender && drawer.classList.contains("open")
+    && $("drawerTitle").textContent === "Chapters";
+  if (!rerender && !openDrawer("Chapters")) return;
+  const keepScroll = opts.scrollTop;
+
+  const t = pendingStart ?? audio.currentTime;
+  const cur = book.chapters.length && t >= book.chapters[0].t - 0.01
+    ? chapterAt(t) : -1;
+
+  if (!book.chapters.length) {
+    body.innerHTML = `<div class="card"><p class="hint-card">No chapters yet.
+      Use <b>Mark here</b> in the player to add your own.</p></div>`;
+    return;
+  }
+
+  body.innerHTML = `<div class="card chapters-card">` +
     book.chapters.map((c, k) => {
-      /* No eye on a chapter row. The owner's call, and the argument is that a
-         chapter you do not want on the timeline is a chapter you delete — so
-         the control was spending the row's first slot on a second way of
-         saying the same thing, and pushing the timecode in from the edge.
-
-         Everything behind it is left alone: hiddenChapters, the [data-eye]
-         handler, drawTicks()'s filter and .row-eye are all still here, so this
-         is one flag to put back. Nothing is stranded invisible in the
-         meantime — hiddenChapters is per-session and reset by loadBook(), so
-         with nothing to add to it, it stays empty. The Notes drawer keeps its
-         own eye, where hiding is not the same as deleting the note. */
-      const onTimeline = !/^(start|end)$/i.test(c.name);
-      const eye = CHAPTER_EYE && onTimeline
-        ? `<button class="row-eye${hiddenChapters.has(c.t) ? " off" : ""}"
-             data-eye="${c.t}" title="Show or hide this on the timeline">${hiddenChapters.has(c.t) ? EYE_OFF_ICON : EYE_ICON}</button>`
-        : "";
+      const on = k === cur;
+      let progress = "";
+      if (on) {
+        const end = book.chapters[k + 1]?.t ?? book.duration ?? c.t;
+        const pct = end > c.t
+          ? Math.max(0, Math.min(100, (t - c.t) / (end - c.t) * 100)) : 0;
+        progress = `<div class="ch-progress"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+      }
       return `
-      <div class="row${c.auto ? "" : " mine"}" data-k="${k}">
-        ${eye}
-        <span class="row-t">${clock(c.t)}</span>
-        <span class="row-n" data-k="${k}">${esc(c.name)}</span>
-        <button class="row-go" data-go="${c.t}">go</button>
-        <button class="row-x" data-del="${k}">✕</button>
+      <div class="row ch-row${on ? " on" : ""}${c.auto ? "" : " mine"}" data-k="${k}">
+        ${on ? `<span class="now-dot" aria-hidden="true"></span>` : ""}
+        <div class="row-main">
+          <span class="row-n" data-k="${k}">${esc(c.name)}</span>${progress}
+        </div>
+        <span class="ch-time">${clock(c.t)}</span>
+        <button class="row-more" data-ch-more="${k}" aria-haspopup="menu"
+                aria-label="Chapter actions">···</button>
       </div>`;
-    }).join("");
+    }).join("") + `</div>`;
 
-  body.querySelectorAll("[data-eye]").forEach(b => b.onclick = () => {
-    const t = parseFloat(b.dataset.eye);
-    if (hiddenChapters.has(t)) hiddenChapters.delete(t); else hiddenChapters.add(t);
-    b.classList.toggle("off");
-    drawTicks();
+  const startRename = n => {
+    n.contentEditable = "true";
+    n.focus();
+    document.getSelection().selectAllChildren(n);
+  };
+
+  body.querySelectorAll(".ch-row").forEach(row => {
+    const k = +row.dataset.k;
+    row.onclick = e => {
+      if (e.target.closest("button, [contenteditable='true']")) return;
+      playFrom(book.chapters[k].t);
+    };
+    row.oncontextmenu = e => {
+      if (e.target.closest("[contenteditable='true']")) return;
+      e.preventDefault();
+      openChapterMenu(row, k);
+    };
   });
 
-  body.querySelectorAll("[data-go]").forEach(b =>
-    b.onclick = () => playFrom(parseFloat(b.dataset.go)));
+  function openChapterMenu(anchor, k) {
+    const c = book.chapters[k];
+    if (!c) return;
+    const onTimeline = !/^(start|end)$/i.test(c.name);
+    const items = [
+      { label: "Rename", onClick: () => {
+          const n = body.querySelector(`.row-n[data-k="${k}"]`);
+          if (n) startRename(n);
+        } },
+    ];
+    if (onTimeline) items.push({
+      label: hiddenChapters.has(c.t) ? "Show on timeline" : "Hide on timeline",
+      onClick: () => {
+        if (hiddenChapters.has(c.t)) hiddenChapters.delete(c.t);
+        else hiddenChapters.add(c.t);
+        drawTicks();
+      },
+    });
+    items.push({
+      label: "Delete chapter", danger: true, armLabel: "Sure? Delete",
+      onClick: async () => {
+        book.chapters.splice(k, 1);
+        await saveChapters();
+        openChapters(undefined, { rerender: true, scrollTop: body.scrollTop });
+      },
+    });
+    openRowMenu(anchor, items);
+  }
 
-  body.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
-    book.chapters.splice(+b.dataset.del, 1);
-    await saveChapters();
-    openChapters();
+  body.querySelectorAll("[data-ch-more]").forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    openChapterMenu(b, +b.dataset.chMore);
   });
 
   body.querySelectorAll(".row-n").forEach(n => {
-    n.onclick = () => {
-      n.contentEditable = "true";
-      n.focus();
-      document.getSelection().selectAllChildren(n);
-    };
     n.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); n.blur(); } };
     n.onblur = async () => {
+      if (n.contentEditable !== "true") return;
       n.contentEditable = "false";
       const name = n.textContent.trim();
       if (name && name !== book.chapters[+n.dataset.k].name) {
         book.chapters[+n.dataset.k].name = name;
         await saveChapters();
       }
-      openChapters();
+      openChapters(undefined, { rerender: true, scrollTop: body.scrollTop });
     };
   });
+
+  if (keepScroll !== undefined) {
+    body.scrollTop = keepScroll;
+  } else if (cur >= 0) {
+    const row = body.querySelector(`.ch-row[data-k="${cur}"]`);
+    if (row) requestAnimationFrame(() =>
+      row.scrollIntoView({ block: "center" }));
+  }
 
   if (focusT !== undefined) {
     const k = book.chapters.findIndex(c => Math.abs(c.t - focusT) < 0.5);
     const n = body.querySelector(`.row-n[data-k="${k}"]`);
-    if (n) n.click();
+    if (n) startRename(n);
   }
 }
 
 $("btnNotes").onclick = () => openNotes();
 
-function openNotes() {
+/* 1.1.71: quote + time in one container, the same row shape as Chapters.
+   Tap jumps there; the eye and delete live behind "···" (and right-click /
+   long-press), delete armed on the second press. */
+function openNotes(opts = {}) {
   if (!book) return toast("Import a book first.");
-  if (!openDrawer("Notes")) return;
   const body = $("drawerBody");
+  const rerender = opts.rerender && drawer.classList.contains("open")
+    && $("drawerTitle").textContent === "Notes";
+  if (!rerender && !openDrawer("Notes")) return;
   if (!book.notes.length) {
-    body.innerHTML = `<p class="hint">Nothing marked yet. Select text in the reader
-      — or use the notebook button in reading mode — to add one.</p>`;
+    body.innerHTML = `<div class="card"><p class="hint-card">Nothing marked
+      yet. Select text in the reader — or use the notebook button in reading
+      mode — to add one.</p></div>`;
     return;
   }
-  body.innerHTML = book.notes.map((n, k) => `
-    <div class="row" data-k="${k}">
-      <button class="row-eye${hiddenNotes.has(n.s) ? " off" : ""}"
-        data-eye="${n.s}" title="Show or hide this on the timeline">${hiddenNotes.has(n.s) ? EYE_OFF_ICON : EYE_ICON}</button>
-      <span class="row-t">${clock(n.s)}</span>
-      <span class="row-n">${esc(n.text)}</span>
-      <button class="row-go" data-go="${n.s}">go</button>
-      <button class="row-x" data-del="${k}">✕</button>
-    </div>`).join("");
-  body.querySelectorAll("[data-eye]").forEach(b => b.onclick = () => {
-    const s = parseFloat(b.dataset.eye);
-    if (hiddenNotes.has(s)) hiddenNotes.delete(s); else hiddenNotes.add(s);
-    b.classList.toggle("off");
-    drawTicks();
+  body.innerHTML = `<div class="card">` + book.notes.map((n, k) => `
+    <div class="row note-row" data-k="${k}">
+      <div class="row-main"><span class="row-n note-title">${esc(n.text)}</span></div>
+      <span class="ch-time">${clock(n.s)}</span>
+      <button class="row-more" data-note-more="${k}" aria-haspopup="menu"
+              aria-label="Note actions">···</button>
+    </div>`).join("") + `</div>`;
+
+  function openNoteMenu(anchor, k) {
+    const n = book.notes[k];
+    if (!n) return;
+    openRowMenu(anchor, [
+      { label: hiddenNotes.has(n.s) ? "Show on timeline" : "Hide on timeline",
+        onClick: () => {
+          if (hiddenNotes.has(n.s)) hiddenNotes.delete(n.s);
+          else hiddenNotes.add(n.s);
+          drawTicks();
+        } },
+      { label: "Delete note", danger: true, armLabel: "Sure? Delete",
+        onClick: async () => {
+          const notes = book.notes.filter((_, i) => i !== k);
+          await saveNotes(notes);
+          openNotes({ rerender: true, scrollTop: body.scrollTop });
+        } },
+    ]);
+  }
+
+  body.querySelectorAll(".note-row").forEach(row => {
+    const k = +row.dataset.k;
+    row.onclick = e => {
+      if (e.target.closest("button")) return;
+      playFrom(book.notes[k].s);
+      closeDrawer();
+    };
+    row.oncontextmenu = e => {
+      e.preventDefault();
+      openNoteMenu(row, k);
+    };
   });
-  body.querySelectorAll("[data-go]").forEach(b =>
-    b.onclick = () => { playFrom(parseFloat(b.dataset.go)); closeDrawer(); });
-  body.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
-    const notes = book.notes.filter((_, k) => k !== +b.dataset.del);
-    await saveNotes(notes);
-    openNotes();
+  body.querySelectorAll("[data-note-more]").forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    openNoteMenu(b, +b.dataset.noteMore);
   });
+  if (opts.scrollTop !== undefined) body.scrollTop = opts.scrollTop;
 }
 
 /* ---------------------------------------------------------------- library */
@@ -3330,6 +3502,16 @@ const setShut = set => localStorage.setItem(SERIES_SHUT, JSON.stringify([...set]
 const LIB_SORT = "spine.libSort";
 const LIB_ORDER = "spine.bookOrder";
 const libSort = () => localStorage.getItem(LIB_SORT) || "recent";
+/* The sort control is a segmented track now, not a <select>: painting
+   it is toggling .on, wherever the change came from (a press, or a
+   drag switching the shelf to by-hand). */
+function paintLibSort() {
+  document.querySelectorAll("#libSort [data-sort]").forEach(b => {
+    const on = b.dataset.sort === libSort();
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on);
+  });
+}
 const setLibSort = m => localStorage.setItem(LIB_SORT, m);
 const libOrder = () => {
   try {
@@ -3394,38 +3576,82 @@ const statusLabel = s => (STATUSES.find(x => x[0] === s) || ["", "Status"])[1];
 const closeStatusMenu = () =>
   document.querySelectorAll(".status-menu").forEach(m => m.remove());
 
-function statusBtnHtml(b) {
-  const s = b.status || "";
-  return `<button class="row-go status-btn${s ? " on s-" + s : ""}" data-status="${b.id}"
-                  title="Where you are with this book">${esc(s ? statusLabel(s) : "Status")}</button>`;
+/* The cover thumb: real art when the cover sync has some (filled in after
+   render, see fillLibCovers), a neutral mark until then — the book number
+   when the title carries one, else its first letter. No coloured
+   gradients; monochrome until the art itself arrives. */
+const coverMark = b => {
+  const m = /(?:book|vol\.?|#)\s*(\d{1,3})\b/i.exec(b.title || "");
+  if (m) return m[1].padStart(2, "0");
+  const letter = /[A-Za-z0-9]/.exec((b.title || "").replace(/^(the|a|an)\s+/i, ""));
+  return letter ? letter[0].toUpperCase() : "·";
+};
+
+/* One quiet line: time left, Finished, or Not started. Position-of-duration
+   and chapter counts are gone — they said the same thing twice. */
+function libQuietLine(b) {
+  if (b.missing) return "Audio missing";
+  const dur = +b.duration || 0, pos = +b.position || 0;
+  if (b.status === "completed" || (dur && dur - pos <= 10 && pos > 30))
+    return "Finished";
+  if (pos <= 30) return "Not started";
+  const left = Math.max(0, dur - pos);
+  if (left >= 3600) return `${Math.floor(left / 3600)}h ${Math.floor(left % 3600 / 60)}m left`;
+  return `${Math.max(1, Math.ceil(left / 60))} min left`;
 }
 
+const libInProgress = b => !b.missing && b.status !== "completed"
+  && +b.duration > 0 && +b.position > 30 && +b.duration - +b.position > 10;
+
 function libRowHtml(b) {
+  const on = book && book.id === b.id;
+  const pct = libInProgress(b)
+    ? Math.max(1.5, Math.min(100, b.position / b.duration * 100)) : 0;
   return `
-      <div class="row stack lib-row" data-open="${b.id}">
+      <div class="row lib-row book${on ? " on" : ""}" data-open="${b.id}">
         <span class="grip" title="Drag to reorder" aria-hidden="true"
               ><span></span><span></span><span></span
               ><span></span><span></span><span></span></span>
-        <span class="row-sub">${clock(b.position)} of ${clock(b.duration)} ·
-          ${b.chapters} chapters${b.missing ? " · audio missing" : ""}</span>
-        <div class="lib-head">
+        <span class="cover" data-cover="${b.id}" aria-hidden="true"
+              ><span class="cover-ph">${esc(coverMark(b))}</span
+              ><img alt="" hidden></span>
+        <div class="row-main">
           <span class="row-n">${esc(b.title)}</span>
+          <span class="row-sub lib-quiet">${libQuietLine(b)}</span>
+          ${pct ? `<div class="lib-progress"><i style="width:${pct.toFixed(1)}%"></i></div>` : ""}
         </div>
-        <div class="lib-actions">
-          ${statusBtnHtml(b)}
-          <button class="row-go" data-open-at="${b.id}|last">Last Time</button>
-          ${b.bookmark != null
-            ? `<button class="row-go" data-open-at="${b.id}|bookmark">Bookmark · ${clock(b.bookmark)}</button>`
-            : ""}
-        </div>
-        <!-- Out of the button row and into the corner. The row had run out of
-             width — the series field was already having to float over its
-             neighbours to fit — and forgetting a book is not something to
-             keep beside the things you press often. Still two presses: this
-             one arms, the next confirms. -->
+        <button class="book-more" data-more="${b.id}" aria-haspopup="menu"
+                aria-label="More actions for this book"
+                title="More actions">···</button>
+        <!-- Two presses: this one arms ("Sure?", red), the next removes.
+             The overflow carries everything else the row used to spell out
+             in chips — status, last time, bookmark, send, series. -->
         <button class="row-drop icon-btn" data-del-book="${b.id}"
-                title="Remove from the library">${MINUS_ICON}</button>
+                title="Remove from the library"
+                aria-label="Remove from the library">${MINUS_ICON}</button>
       </div>`;
+}
+
+/* Real cover art, read once per book per session and cached; the cache is
+   dropped for a book whose cover changes (see SpineCoverChanged). */
+const libCoverCache = new Map();
+function fillLibCovers() {
+  document.querySelectorAll("#libList [data-cover]").forEach(el => {
+    const id = el.dataset.cover;
+    const show = data => {
+      if (!data || !el.isConnected) return;
+      const img = el.querySelector("img");
+      img.src = "data:image/jpeg;base64," + data;
+      img.hidden = false;
+      el.querySelector(".cover-ph").hidden = true;
+    };
+    if (libCoverCache.has(id)) return show(libCoverCache.get(id));
+    if (typeof readBookCover !== "function") return;
+    readBookCover(id).then(cover => {
+      libCoverCache.set(id, cover?.data || "");
+      show(cover?.data || "");
+    }).catch(() => libCoverCache.set(id, ""));
+  });
 }
 
 function shelfGroups(items) {
@@ -3449,6 +3675,7 @@ function rememberUnplacedBooks() {
 
 function renderLibrary() {
   cancelLibraryClick();
+  closeStatusMenu();
   // A re-render replaces the very row a finger is holding. Let go of it first.
   if (rdRow || rdArm) rdReset();
   const q = libraryQuery.trim().toLowerCase();
@@ -3461,11 +3688,11 @@ function renderLibrary() {
   const items = sortLibrary(libraryItems).filter(match);
 
   if (!libraryItems.length) {
-    $("libList").innerHTML = `<p class="hint">Nothing here yet. Use the Import button (top right) to bring in a Phone bundle exported from Spine on your computer.</p>`;
+    $("libList").innerHTML = `<div class="card"><p class="hint-card">Nothing here yet. Use the Import button (top right) to bring in a Phone bundle exported from Spine on your computer.</p></div>`;
     return;
   }
   if (!items.length) {
-    $("libList").innerHTML = `<p class="hint">Nothing matches “${esc(libraryQuery)}”.</p>`;
+    $("libList").innerHTML = `<div class="card"><p class="hint-card">Nothing matches “${esc(libraryQuery)}”.</p></div>`;
     return;
   }
 
@@ -3475,22 +3702,35 @@ function renderLibrary() {
   // A search should show what it found rather than make you open folders.
   const forceOpen = !!q;
 
+  /* Each series is a labelled container; solo books collect under one
+     Shelf card, sitting where the first solo book landed. The label is
+     just the name — no book/started counts. */
+  const shelf = groups.filter(g => g.solo).map(g => g.solo);
+  let shelfDone = false;
   $("libList").innerHTML = groups.map(g => {
-    if (g.solo) return libRowHtml(g.solo);
+    if (g.solo) {
+      if (shelfDone) return "";
+      shelfDone = true;
+      return `
+      <div class="group">
+        <p class="group-label">Shelf</p>
+        <div class="card shelf-books">${shelf.map(libRowHtml).join("")}</div>
+      </div>`;
+    }
     const open = forceOpen || !shut.has(g.series);
-    const started = g.books.filter(b => b.position > 30).length;
     return `
-      <div class="series">
-        <button class="series-head${open ? " open" : ""}" data-toggle="${esc(g.series)}">
+      <div class="group series">
+        <button class="group-label series-head${open ? " open" : ""}" data-toggle="${esc(g.series)}"
+                aria-expanded="${open}">
           <span class="series-caret">${open ? "▾" : "▸"}</span>
           <span class="series-name">${esc(g.series)}</span>
-          <span class="series-count">${g.books.length} book${g.books.length === 1 ? "" : "s"}${started ? ` · ${started} started` : ""}</span>
         </button>
-        <div class="series-books" data-sname="${esc(g.series)}"${open ? "" : " hidden"}>${g.books.map(libRowHtml).join("")}</div>
+        <div class="card series-books" data-sname="${esc(g.series)}"${open ? "" : " hidden"}>${g.books.map(libRowHtml).join("")}</div>
       </div>`;
   }).join("");
 
   wireLibrary();
+  fillLibCovers();
 }
 
 /* The suggestion list a series <input> offers, rebuilt from whatever
@@ -3564,7 +3804,7 @@ function dropBook(id, { targetId = null, after = false, series } = {}) {
     }
     setLibSort("manual");
     if ($("libList")) {
-      $("libSort").value = "manual";
+      paintLibSort();
       renderLibrary();
     }
     if (wasSorted !== "manual") toast("Sorted by your order now.");
@@ -3901,9 +4141,110 @@ function wireLibraryRowActions() {
       renameLibraryBook(row);
     };
     row.addEventListener("contextmenu", e => {
-      if (!e.target.closest("input, textarea, [contenteditable='true']")) e.preventDefault();
+      if (e.target.closest("input, textarea, [contenteditable='true']")) return;
+      e.preventDefault();
+      openBookMenu(row, row.querySelector("[data-more]") || row);
     });
   });
+}
+
+/* The book overflow: everything the old chip row said, behind "···" —
+   plus Rename and Series, which used to hide behind a double-tap and a
+   button that no longer renders. Send only where sending exists (the
+   phone), Keep only where a kept copy is a thing (the web reader). */
+function openBookMenu(row, anchor) {
+  const id = row.dataset.open;
+  const b = libraryItems.find(x => x.id === id) || {};
+  const items = [
+    { label: b.status ? `Status · ${statusLabel(b.status)}` : "Status",
+      onClick: () => openStatusMenu(anchor, id) },
+    { label: "Last time", onClick: () => loadBook(id, "last") },
+  ];
+  if (b.bookmark != null) items.push({
+    label: `Bookmark · ${clock(b.bookmark)}`,
+    onClick: () => loadBook(id, "bookmark"),
+  });
+  if (typeof openSendPanel === "function" && !b.missing) items.push({
+    label: "Send", onClick: () => openSendPanel(id),
+  });
+  if ("kept" in b && typeof SpineLocal !== "undefined") items.push({
+    label: b.kept ? "Remove offline copy" : "Keep offline",
+    keepOpen: true,
+    onClick: async btn => {
+      if (b.kept) {
+        await SpineLocal.dropCopy(id);
+        b.kept = false;
+        btn.textContent = "Keep offline";
+        return toast("Copy removed. The book and your place are still here.");
+      }
+      const blob = SpineLocal.heldAudio(id);
+      if (!blob) return toast("Open the book first, then keep a copy of it.");
+      const room = await SpineLocal.spaceLeft();
+      if (room && room.quota && blob.size > room.quota - room.used)
+        return toast("Not enough room on this device for a copy.");
+      btn.disabled = true;
+      try {
+        await SpineLocal.askPersist();
+        await SpineLocal.keepCopy(id, blob, f => {
+          btn.textContent = `Keeping ${Math.round(f * 100)}%`;
+        });
+        b.kept = true;
+        btn.textContent = "Remove offline copy";
+        toast("Kept — this book will open on its own next time.");
+      } catch (err) {
+        btn.textContent = "Keep offline";
+        toast("Could not keep a copy: " + ((err && err.message) || "out of room"));
+      }
+      btn.disabled = false;
+    },
+  });
+  items.push(
+    { label: b.series ? `Series · ${b.series}` : "Add to series…",
+      onClick: () => editSeriesInRow(row, id) },
+    { label: "Rename", onClick: () => renameLibraryBook(row) },
+  );
+  openRowMenu(anchor, items);
+}
+
+/* Series, typed in place inside the row (the editor the old series button
+   opened, anchored to the row now that the button lives in the overflow).
+   Typing a new name makes a new series; clearing it takes the book out. */
+function editSeriesInRow(row, id) {
+  if (!row.isConnected || row.querySelector(".series-edit")) return;
+  refreshSeriesOptions();
+  const cur = (libraryItems.find(b => b.id === id) || {}).series || "";
+  const input = document.createElement("input");
+  input.className = "series-btn editing series-edit";
+  input.setAttribute("list", "seriesOptions");
+  input.maxLength = 120;
+  input.value = cur;
+  input.placeholder = "Series name";
+  input.setAttribute("aria-label", "Series name");
+  row.querySelector(".row-main").appendChild(input);
+  input.focus();
+  input.select();
+  input.onclick = ev => ev.stopPropagation();
+  let done = false;   // change fires on a datalist pick *and* again on blur
+  const commit = async save => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim().slice(0, 120);
+    if (!save || name === cur) return renderLibrary();
+    const r = await api(`/api/series/${id}`, { series: name });
+    const item = libraryItems.find(b => b.id === id);
+    if (item) item.series = r.series;
+    renderLibrary();
+  };
+  input.onchange = () => commit(true);
+  input.onblur = () => commit(true);
+  input.onkeydown = ev => {
+    if (ev.key === "Enter") { ev.preventDefault(); input.blur(); }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      input.onblur = input.onchange = null;
+      commit(false);
+    }
+  };
 }
 
 function wireLibrary() {
@@ -3979,36 +4320,14 @@ function wireLibrary() {
      hides what the options even are. Built and thrown away per open, and
      positioned fixed against the button so the drawer's own scrolling
      cannot leave it stranded halfway up the list. */
-  body.querySelectorAll("[data-status]").forEach(btn => btn.onclick = e => {
+  body.querySelectorAll("[data-more]").forEach(btn => btn.onclick = e => {
     e.stopPropagation();          // the row itself opens the book
-    closeStatusMenu();
-    const id = btn.dataset.status;
-    const cur = (libraryItems.find(b => b.id === id) || {}).status || "";
-    const menu = document.createElement("div");
-    menu.className = "status-menu";
-    menu.innerHTML = STATUSES.map(([v, label]) =>
-      `<button class="status-opt${v === cur ? " on" : ""}${v ? " s-" + v : ""}" data-v="${v}">${label}</button>`
-    ).join("");
-    document.body.appendChild(menu);
-    const r = btn.getBoundingClientRect();
-    const h = menu.getBoundingClientRect().height;
-    // flip above the button when there is no room below it
-    menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - menu.getBoundingClientRect().width - 8))}px`;
-    menu.style.top = (r.bottom + h + 8 < innerHeight) ? `${r.bottom + 4}px` : `${r.top - h - 4}px`;
-
-    menu.querySelectorAll("[data-v]").forEach(opt => opt.onclick = async ev => {
-      ev.stopPropagation();
-      const want = opt.dataset.v;
-      closeStatusMenu();
-      if (want === cur) return;
-      const res = await api(`/api/status/${id}`, { status: want });
-      const item = libraryItems.find(b => b.id === id);
-      if (item) item.status = res.status;
-      renderLibrary();
-    });
-    // one dismissal path for clicking anywhere else, added next tick so this
-    // very click does not immediately close what it just opened
-    setTimeout(() => document.addEventListener("click", closeStatusMenu, { once: true }), 0);
+    openBookMenu(btn.closest(".lib-row"), btn);
+  });
+  /* Any status button still rendered anywhere keeps its menu. */
+  body.querySelectorAll("[data-status]").forEach(btn => btn.onclick = e => {
+    e.stopPropagation();
+    openStatusMenu(btn, btn.dataset.status);
   });
 
   body.querySelectorAll("[data-series]").forEach(btn => btn.onclick = async e => {
@@ -4073,10 +4392,29 @@ function wireLibrary() {
      undo, so a stray press costs a transcript and whatever GPU hours made
      it. An undo would need forget() to move the files aside rather than
      delete them, which is a backend change and therefore an installer. */
+  /* Two presses: the first arms ("Sure?", red — the only red on the
+     row), the second removes, and an armed button left alone disarms
+     itself. forget() has no undo, so the confirm earns its press. */
   body.querySelectorAll("[data-del-book]").forEach(btn => {
+    let disarm = null;
     btn.onclick = async e => {
       e.stopPropagation();
       const id = btn.dataset.delBook;
+      if (!btn.classList.contains("danger")) {
+        btn.classList.add("danger");
+        btn.closest(".lib-row")?.classList.add("armed-remove");
+        btn.textContent = "Sure?";
+        btn.title = "Tap again to remove";
+        clearTimeout(disarm);
+        disarm = setTimeout(() => {
+          btn.classList.remove("danger");
+          btn.closest(".lib-row")?.classList.remove("armed-remove");
+          btn.innerHTML = MINUS_ICON;
+          btn.title = "Remove from the library";
+        }, 3500);
+        return;
+      }
+      clearTimeout(disarm);
       /* Check the answer. This used to be fire-and-forget, so a removal that
          failed took the row off the list and left the book on disk — and the
          only sign was the next time that audio was opened, when it came
@@ -4123,6 +4461,23 @@ $("drawerBody").addEventListener("click", e => {
   if (performance.now() - rdEndedAt < 400) { e.stopPropagation(); e.preventDefault(); }
 }, true);
 
+/* Ask for a newer build by hand, from the library foot or Settings.
+   The label it was pressed on carries the busy state. */
+async function checkForUpdates(labelEl, restore) {
+  if (!labelEl || labelEl.dataset.busy) return;
+  labelEl.dataset.busy = "1";
+  labelEl.textContent = "Checking…";
+  let a = null, u = null;
+  try { a = await api("/api/about"); } catch (e) { /* older build */ }
+  try { u = await api("/api/update/check", {}); } catch (e) { /* older build */ }
+  labelEl.textContent = restore;
+  delete labelEl.dataset.busy;
+  if (!u || u.state === "offline") return toast("Could not reach the update server.");
+  if (u.state !== "available")
+    return toast(a?.version ? `Spine ${a.version} is the latest.` : "Spine is up to date.");
+  offerUpdate(u);
+}
+
 $("btnLibrary").onclick = async () => {
   if (!openDrawer("Library")) return;
   // openDrawer only shows the panel — it doesn't touch drawerBody, so without
@@ -4131,30 +4486,30 @@ $("btnLibrary").onclick = async () => {
   $("drawerBody").innerHTML = `<p class="hint">Loading…</p>`;
   libraryItems = await api("/api/library");
   $("drawerBody").innerHTML =
-    `<label class="lib-find"><input id="libFind" type="search"
-        placeholder="Search titles and series" autocomplete="off"></label>
-     <div class="lib-sort">
-       <label for="libSort">Sort</label>
-       <select id="libSort">
-         <option value="recent">Recently played</option>
-         <option value="title">Title</option>
-         <option value="manual">My order</option>
-       </select>
-       <span class="lib-sort-hint fine">Drag to reorder, or onto a series to file it</span>
-       <span class="lib-sort-hint coarse">Hold a book to pick it up</span>
+    `<label class="lib-find">
+       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" aria-hidden="true">
+         <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+       <input id="libFind" type="search" placeholder="Search library"
+              aria-label="Search titles and series" autocomplete="off"></label>
+     <div class="lib-sort mini-seg" id="libSort" role="group" aria-label="Sort library">
+       <button data-sort="recent">Recent</button>
+       <button data-sort="title">Title</button>
+       <button data-sort="manual">My order</button>
      </div>
      <div id="libList"></div>`;
   const find = $("libFind");
   find.value = libraryQuery;
   find.oninput = () => { libraryQuery = find.value; renderLibrary(); };
-  const sort = $("libSort");
-  sort.value = libSort();
-  sort.onchange = () => {
-    if (sort.value === "manual" && !libOrder().length)
+  paintLibSort();
+  $("libSort").querySelectorAll("[data-sort]").forEach(btn => btn.onclick = () => {
+    const mode = btn.dataset.sort;
+    if (mode === "manual" && !libOrder().length)
       setLibOrder(sortLibrary(libraryItems).map(b => b.id));
-    setLibSort(sort.value);
+    setLibSort(mode);
+    paintLibSort();
     renderLibrary();
-  };
+  });
   renderLibrary();
 
   /* Which build this is, and where it lives. A dev copy and an installed one
@@ -4178,18 +4533,7 @@ $("btnLibrary").onclick = async () => {
     /* Ask again by hand. The startup read polls for a while now, but a release
        that lands while the app is open still needs a way in, and the one after
        that too. */
-    foot.onclick = async () => {
-      if (foot.dataset.busy) return;
-      foot.dataset.busy = "1";
-      check.textContent = "Checking…";
-      let u = null;
-      try { u = await api("/api/update/check", {}); } catch (e) { /* older build */ }
-      check.textContent = "Check for updates";
-      delete foot.dataset.busy;
-      if (!u || u.state === "offline") return toast("Could not reach the update server.");
-      if (u.state !== "available") return toast(`Spine ${a.version} is the latest.`);
-      offerUpdate(u);
-    };
+    foot.onclick = () => checkForUpdates(check, "Check for updates");
     $("drawerBody").appendChild(foot);
   } catch (e) { /* older build without the endpoint — no footer, no harm */ }
 };
@@ -5520,28 +5864,116 @@ function applyTheme(t, tellBackend) {
   document.documentElement.setAttribute("data-theme", t);
   const b = $("btnTheme");
   if (b) b.title = t === "light" ? "Switch to dark" : "Switch to light";
+  document.querySelectorAll("[data-theme-choice]").forEach(x => {
+    const on = x.dataset.themeChoice === t;
+    x.classList.toggle("on", on);
+    x.setAttribute("aria-pressed", on);
+  });
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content",
     getComputedStyle(document.documentElement).getPropertyValue("--field-2").trim());
   THEME_TELL(t, tellBackend);
 }
 
+/* Settings is the gear button's panel only — the lower transport bar is
+   untouched and none of its controls are duplicated here. Appearance
+   (theme, timeline) and Sync & updates, as grouped containers; the
+   top-bar theme and sync buttons stay where they are and share these
+   handlers. Button widths are matched: the segmented controls share one
+   track with equal-width segments, the single Code/Check buttons share a
+   smaller width, and one text size/weight serves them all — selected is
+   shown by fill and colour only. */
 $("btnSettings").onclick = () => {
   if (!openDrawer("Settings")) return;
-  $("drawerBody").innerHTML = '<label class="settings-field" for="timelineScope">' +
-    '<span>Timeline</span><select id="timelineScope">' +
-    '<option value="book">Full book</option><option value="chapter">Current chapter</option>' +
-    '</select></label>';
-  const select = $("timelineScope");
-  select.value = timelineScope;
-  select.onchange = () => {
-    timelineScope = select.value;
-    try { localStorage.setItem(TIMELINE_SCOPE_KEY, timelineScope); } catch {}
-    if (!book) return;
-    const t = pendingStart ?? audio.currentTime;
-    drawTicks(t);
-    playUi(t);
+  const seg = (attr, value, label, on) =>
+    `<button data-${attr}="${value}" class="${on ? "on" : ""}"
+             aria-pressed="${on}">${label}</button>`;
+  $("drawerBody").innerHTML = `
+    <div class="group">
+      <p class="group-label">Appearance</p>
+      <div class="card">
+        <div class="row set-row">
+          <div class="row-main"><span class="row-title">Theme</span></div>
+          <div class="mini-seg" role="group" aria-label="Theme">
+            ${seg("theme-choice", "dark", "Dark", currentTheme() === "dark")}
+            ${seg("theme-choice", "light", "Light", currentTheme() === "light")}
+          </div>
+        </div>
+        <div class="row set-row">
+          <div class="row-main"><span class="row-title">Timeline</span></div>
+          <div class="mini-seg" role="group" aria-label="Timeline">
+            ${seg("timeline-choice", "book", "Full book", timelineScope === "book")}
+            ${seg("timeline-choice", "chapter", "Chapter", timelineScope === "chapter")}
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="group">
+      <p class="group-label">Sync &amp; updates</p>
+      <div class="card">
+        <div class="row set-row">
+          <div class="row-main"><span class="row-title">Sync</span></div>
+          <button class="pill-btn" id="setSync">
+            <span class="dot${syncInfo.code && !syncInfo.lost ? " on" : ""}"></span>Code
+          </button>
+        </div>
+        <div class="row set-row">
+          <div class="row-main"><span class="row-title">Updates</span></div>
+          <button class="pill-btn accent" id="setCheck">Check</button>
+        </div>
+      </div>
+    </div>
+    <p class="drawer-foot"><span id="setVersion">Spine</span></p>`;
+
+  const paintSeg = (attr, value) =>
+    $("drawerBody").querySelectorAll(`[data-${attr}]`).forEach(b => {
+      const on = b.dataset[attr.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] === value;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on);
+    });
+
+  $("drawerBody").querySelectorAll("[data-theme-choice]").forEach(b =>
+    b.onclick = () => {
+      const next = b.dataset.themeChoice;
+      if (next === currentTheme()) return;
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+      applyTheme(next, true);
+      paintSeg("theme-choice", next);
+    });
+
+  $("drawerBody").querySelectorAll("[data-timeline-choice]").forEach(b =>
+    b.onclick = () => {
+      const next = b.dataset.timelineChoice;
+      if (next === timelineScope) return;
+      timelineScope = next;
+      try { localStorage.setItem(TIMELINE_SCOPE_KEY, timelineScope); } catch {}
+      paintSeg("timeline-choice", next);
+      if (!book) return;
+      const t = pendingStart ?? audio.currentTime;
+      drawTicks(t);
+      playUi(t);
+    });
+
+  /* The same sync panel the top-bar dot opens — Code is where the code
+     lives, so this just takes you there. */
+  $("setSync").onclick = () => {
+    if ($("syncPop").hidden) $("syncDot").click();
   };
+  if (typeof refreshSync === "function")
+    refreshSync().then(() => {
+      const dot = $("setSync")?.querySelector(".dot");
+      if (dot) dot.classList.toggle("on", !!syncInfo.code && !syncInfo.lost);
+    }).catch(() => {});
+
+  $("setCheck").onclick = () => checkForUpdates($("setCheck"), "Check");
+
+  api("/api/about").then(a => {
+    const v = $("setVersion");
+    if (v && a?.version) {
+      v.textContent = `Spine ${a.version}`;
+      v.title = a.path || "";
+    }
+  }).catch(() => {});
 };
 
 $("btnTheme").onclick = () => {
@@ -5685,6 +6117,7 @@ function readingHint(msg) {
 }
 
 function toggleReading(on) {
+  if (pmMode !== "normal") return;   // page mode owns the gestures now
   const app = $("app");
   const want = on === undefined ? !app.classList.contains("reading") : !!on;
   app.classList.toggle("reading", want);
@@ -5721,7 +6154,7 @@ $("title").addEventListener("click", () => {
    deliberate enough that nothing else in the app claims it, and the reading
    view has a two-finger pinch and a one-finger scroll already. */
 addEventListener("touchstart", e => {
-  if (e.touches.length === 3) toggleReading();
+  if (e.touches.length === 3 && pmMode === "normal") toggleReading();
 }, { passive: true });
 
 /* And the way back out with a mouse, which was missing outright: three clicks
@@ -5739,6 +6172,815 @@ addEventListener("touchstart", e => {
     toggleReading();
   });
 }
+
+/* ---- page mode: reading (webtoon) + fullscreen book --------------------
+ *
+ * Three states, one book. Normal is the listening reader, untouched.
+ * Reading pauses narration and anchors to the current word; the column is
+ * a windowed continuous scroll in uniform ink — no tracker, no dimmed
+ * read/unread, no tap-a-word-to-seek. Fullscreen from reading is just the
+ * book: a spread wide/unfolded, a single page narrow, leaf page turns,
+ * running heads and folios, no chrome. Two-finger tap leaves reading,
+ * three-finger tap leaves fullscreen; the book button and the tap-centre
+ * pill are the visible exits. Reading ahead never moves the playhead:
+ * position here is a word index (pmAnchor), separate from audio time, so
+ * exiting returns to the paused listening word exactly.
+ *
+ * Nothing here lays out the whole book. The reading column renders a
+ * window of chunks around the anchor and extends/trims as you scroll;
+ * the book paginates a window of pages around the anchor with a hidden
+ * probe (binary search for the largest word range that fits the page
+ * box) and extends it lazily in both directions. At most four pages are
+ * in the DOM: left, right, and the two faces of a turning leaf.
+ *
+ * Resume follows the 1.1.70 rules: snapOnReturn() coalesces and, in page
+ * mode, does nothing beyond reconciling playback state — no re-snap, no
+ * forced layout — and exiting to normal skips the snap when the playhead
+ * word and viewport are unchanged. frame() idles in reading/book.
+ * (Design: spine-page-mode/DESIGN.md + mock.html, 2026-12-21.) */
+
+let pmAnchor = 0;              // reading position, a word index
+let pmWords = null;            // flat [{t,s,e,seg,paraStart,chap,chapStart}]
+let pmWordsSegs = null;        // the segs array pmWords was built from
+let pmChapStarts = [];         // [{word, chap}] chapter-opening word indices
+let pmEntry = null;            // normal-reader state saved on entry
+let pmReadFrom = 0, pmReadTo = 0, pmReadBusy = false, pmReadTick = false;
+let pmSpread = false, pmPageW = 0, pmPageH = 0;
+let pmPages = [], pmCur = 0, pmSeq0 = 1;   // windowed pages; folio of pages[0]
+let pmTurning = false, pmDrag = null, pmProbe = null;
+let pmToastTimer = null, pmFsTimer = null, pmResizeTimer = null;
+const PM_CHUNK = 3500;         // words per reading-column chunk
+const PM_TURN_MS = 620;
+const pmReduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* -- word stream ------------------------------------------------------- */
+
+function pmBuildWords() {
+  if (pmWords && pmWordsSegs === segs) return pmWords;
+  const opensAt = new Map();   // seg index -> chapter index
+  (book.chapters || []).forEach((c, k) => {
+    const i = segs.findIndex(s => s.e > c.t);
+    if (i >= 0 && !opensAt.has(i)) opensAt.set(i, k);
+  });
+  pmWords = []; pmChapStarts = [];
+  let chap = 0;
+  for (let si = 0; si < segs.length; si++) {
+    const seg = segs[si];
+    const isChap = opensAt.has(si);
+    if (isChap) chap = opensAt.get(si);
+    const words = seg.w && seg.w.length ? seg.w : [{ s: seg.s, e: seg.e, w: seg.t }];
+    words.forEach((w, wi) => {
+      const chapStart = isChap && wi === 0;
+      if (chapStart) pmChapStarts.push({ word: pmWords.length, chap });
+      pmWords.push({ t: w.w, s: w.s, e: w.e, seg: si,
+                     paraStart: wi === 0, chap, chapStart });
+    });
+  }
+  if (!pmChapStarts.length && pmWords.length)
+    pmChapStarts.push({ word: 0, chap: 0 });
+  pmWordsSegs = segs;
+  return pmWords;
+}
+
+function pmChapterName(chap) {
+  const c = (book.chapters || [])[chap];
+  return (c && c.name) || book.title || "Spine";
+}
+
+/* "Chapter 61 — The Builder…" splits into the micro-label and the title;
+   a name with no dash is the title on its own. */
+function pmChapterHead(chap) {
+  const name = pmChapterName(chap);
+  const m = /^(.{1,28}?)\s+[—–-]\s+(.+)$/.exec(name);
+  const no = m ? m[1] : "", title = m ? m[2] : name;
+  return `<div class="pm-chap-head">`
+    + (no ? `<div class="pm-chap-no">${esc(no)}</div>` : "")
+    + `<div class="pm-chap-name">${esc(title)}</div>`
+    + `<div class="pm-chap-rule"></div></div>`;
+}
+
+/* Uniform ink: plain spans, no tracker classes, no note tint. Paragraphs
+   are segments; a range opening mid-paragraph gets the continuation
+   indent so a page break inside a paragraph still reads as one. */
+function pmFlowHTML(from, to) {
+  const words = pmBuildWords();
+  let h = "", i = from;
+  while (i < to) {
+    if (words[i].chapStart) h += pmChapterHead(words[i].chap);
+    const seg = words[i].seg;
+    h += `<p class="pm-p${words[i].paraStart ? "" : " pm-cont"}">`;
+    while (i < to && words[i].seg === seg) {
+      h += `<span class="pm-w" data-i="${i}">${esc(words[i].t)}</span>`;
+      i++;
+    }
+    h += "</p>";
+  }
+  return h;
+}
+
+const pmSegStartWord = i => {
+  const words = pmBuildWords();
+  i = Math.max(0, Math.min(i, words.length - 1));
+  while (i > 0 && !words[i].paraStart) i--;
+  return i;
+};
+const pmSegEndWord = i => {
+  const words = pmBuildWords();
+  i = Math.max(0, Math.min(i, words.length));
+  while (i < words.length && !words[i].paraStart) i++;
+  return i;
+};
+const pmNextChapStart = i => {
+  for (const c of pmChapStarts) if (c.word > i) return c.word;
+  return pmWords.length;
+};
+
+/* -- hints: teach the gesture, then stop repeating it ------------------- */
+
+function pmHint(el, key, html) {
+  let learned = false, seen = 0;
+  try {
+    learned = localStorage.getItem(key) === "1";
+    seen = +(localStorage.getItem(key + ".n") || 0);
+  } catch (e) { /* storage refused; showing the hint is the safe side */ }
+  if (learned || seen >= 3) return;
+  try { localStorage.setItem(key + ".n", String(seen + 1)); } catch (e) {}
+  el.innerHTML = html;
+  el.classList.add("show");
+  clearTimeout(pmToastTimer);
+  pmToastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+function pmLearned(key) {
+  try { localStorage.setItem(key, "1"); } catch (e) {}
+}
+function pmHideHints() {
+  clearTimeout(pmToastTimer);
+  $("pmToast").classList.remove("show");
+  $("pmFsToast").classList.remove("show");
+}
+
+/* -- entering / leaving -------------------------------------------------- */
+
+/* Android has a native keepAwake(); the web reader does not. Reading is
+   the one state a screen timeout cannot tell from being put down. */
+let pmWakeLock = null;
+function pmKeepAwake(on) {
+  if (typeof keepAwake === "function") { keepAwake(on); return; }
+  try {
+    if (on && navigator.wakeLock)
+      navigator.wakeLock.request("screen")
+        .then(l => { pmWakeLock = l; }).catch(() => {});
+    else if (!on && pmWakeLock) { pmWakeLock.release(); pmWakeLock = null; }
+  } catch (e) { /* no wake lock is not worth failing reading over */ }
+}
+
+function pmPaintButton() {
+  const b = $("btnBookMode");
+  if (!b) return;
+  const on = pmMode !== "normal";
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", String(on));
+  b.title = on ? "Back to listening" : "Reading mode";
+}
+
+function pmCaptureEntry() {
+  pmEntry = {
+    follow, browseT,
+    readerTop: $("reader").scrollTop,
+    idx: nowIdx, w: innerWidth, h: innerHeight,
+  };
+  pmAnchor = Math.max(0, nowIdx >= 0 ? nowIdx : wordAt(audio.currentTime));
+  /* Reading is not listening: narration pauses where it is, and the
+     anchor is that word. stopPlaying() also saves the position. */
+  if (wantPlaying || !audio.paused) stopPlaying();
+  $("app").classList.remove("reading");   // the old chrome-hide mode yields
+}
+
+function pmEnterReading() {
+  if (!book || !segs.length) { toast("Open a book first."); return; }
+  if (pmMode === "reading") return;
+  if (pmMode === "normal") pmCaptureEntry();
+  pmMode = "reading";
+  pmBuildWords();
+  pmAnchor = Math.max(0, Math.min(pmAnchor, pmWords.length - 1));
+  const app = $("app");
+  app.classList.add("pm-reading");
+  app.classList.remove("pm-book");
+  $("pmBook").hidden = true;
+  $("pmReading").hidden = false;
+  pmPaintButton();
+  pmKeepAwake(true);
+  pmRenderReading(pmAnchor);
+  pmPaintWhere();
+  pmHint($("pmToast"), "spine.pm.two",
+         "<b>Two-finger touch</b>&nbsp;to go back");
+}
+
+function pmEnterBook() {
+  if (!book || !segs.length) { toast("Open a book first."); return; }
+  if (pmMode === "book") return;
+  if (pmMode === "normal") pmCaptureEntry();
+  closeDrawer();
+  pmMode = "book";
+  pmBuildWords();
+  pmAnchor = Math.max(0, Math.min(pmAnchor, pmWords.length - 1));
+  const app = $("app");
+  app.classList.add("pm-reading", "pm-book");
+  $("pmReading").hidden = true;
+  $("pmBook").hidden = false;
+  pmPaintButton();
+  pmKeepAwake(true);
+  pmHideFsControls();
+  pmLayoutBook(pmAnchor);
+  pmHint($("pmFsToast"), "spine.pm.three",
+         "<b>Three-finger touch</b>&nbsp;to leave fullscreen");
+}
+
+function pmExitToNormal(silent) {
+  if (pmMode === "normal") return;
+  pmMode = "normal";
+  pmCancelTurn();
+  pmHideHints();
+  pmHideFsControls();
+  const app = $("app");
+  app.classList.remove("pm-reading", "pm-book");
+  $("pmReading").hidden = true;
+  $("pmBook").hidden = true;
+  pmPaintButton();
+  pmKeepAwake(app.classList.contains("reading"));
+  const entry = pmEntry;
+  pmEntry = null;
+  if (silent || !book) return;      // a different book is opening
+  /* Back to the paused listening word. Skip the snap when nothing moved
+     (same playhead word, same viewport) — the 1.1.70 rule; restoring the
+     saved scroll offset is not a snap, it is where the page already was.
+     A playhead that moved while reading (media keys, another device)
+     snaps as usual. */
+  follow = entry ? entry.follow : follow;
+  browseT = follow ? audio.currentTime : (entry ? entry.browseT : browseT);
+  setBar(browseT);
+  showJump(!follow);
+  const idx = wordAt(audio.currentTime);
+  const unchanged = entry && idx === entry.idx && idx === nowIdx
+    && innerWidth === entry.w && innerHeight === entry.h;
+  if (unchanged) {
+    const reader = $("reader");
+    if (Math.abs(reader.scrollTop - entry.readerTop) > 1)
+      reader.scrollTo({ top: entry.readerTop, behavior: "instant" });
+    setNow(idx, true);              // no-op if already lit
+  } else {
+    snapToPlayhead("instant");
+  }
+  positionJump();
+}
+
+/* A drawer/search/note jump while reading moves the reading anchor, not
+   the playhead — playFrom() routes here in page mode. */
+function pmJumpToTime(t) {
+  pmBuildWords();
+  pmAnchor = Math.max(0, Math.min(wordAt(t), pmWords.length - 1));
+  if (pmMode === "book") pmLayoutBook(pmAnchor);
+  else if (pmMode === "reading") { pmRenderReading(pmAnchor); pmPaintWhere(); }
+}
+
+/* -- reading column: windowed chunks ------------------------------------ */
+
+function pmChunkHTML(from, to) {
+  return `<div class="pm-chunk" data-from="${from}" data-to="${to}">`
+       + pmFlowHTML(from, to) + "</div>";
+}
+
+function pmRenderReading(anchor) {
+  const total = pmWords.length;
+  pmReadFrom = pmSegStartWord(Math.max(0, anchor - 2500));
+  pmReadTo = pmSegEndWord(Math.min(total, anchor + 4500));
+  $("pmCol").innerHTML = pmChunkHTML(pmReadFrom, pmReadTo);
+  pmScrollToAnchor();
+}
+
+function pmScrollToAnchor() {
+  const scroll = $("pmScroll");
+  const el = $("pmCol").querySelector(`.pm-w[data-i="${pmAnchor}"]`);
+  if (!el) return;
+  const top = scroll.scrollTop + el.getBoundingClientRect().top
+            - scroll.getBoundingClientRect().top - scroll.clientHeight * 0.18;
+  scroll.scrollTo({ top: Math.max(0, top), behavior: "instant" });
+}
+
+function pmPaintWhere() {
+  const w = pmWords && pmWords[pmAnchor];
+  $("pmWhere").innerHTML = w ? `<b>${esc(pmChapterName(w.chap))}</b>` : "";
+}
+
+/* Extend the window toward whichever edge is near; trim the far end so
+   the column never grows past a few chunks however far you read. */
+function pmExtendReading() {
+  if (pmReadBusy || pmMode !== "reading") return;
+  const scroll = $("pmScroll"), col = $("pmCol");
+  const nearTop = scroll.scrollTop < 900;
+  const nearBottom = scroll.scrollHeight - scroll.scrollTop
+                     - scroll.clientHeight < 900;
+  if (!nearTop && !nearBottom) return;
+  pmReadBusy = true;
+  try {
+    if (nearTop && pmReadFrom > 0) {
+      const from = pmSegStartWord(Math.max(0, pmReadFrom - PM_CHUNK));
+      const holder = document.createElement("div");
+      holder.innerHTML = pmChunkHTML(from, pmReadFrom);
+      const chunk = holder.firstChild;
+      col.insertBefore(chunk, col.firstChild);
+      scroll.scrollTo({ top: scroll.scrollTop + chunk.offsetHeight,
+                        behavior: "instant" });
+      pmReadFrom = from;
+    }
+    if (nearBottom && pmReadTo < pmWords.length) {
+      const to = pmSegEndWord(Math.min(pmWords.length, pmReadTo + PM_CHUNK));
+      const holder = document.createElement("div");
+      holder.innerHTML = pmChunkHTML(pmReadTo, to);
+      col.appendChild(holder.firstChild);
+      pmReadTo = to;
+    }
+    while (pmReadTo - pmReadFrom > PM_CHUNK * 5 && col.children.length > 2) {
+      if (scroll.scrollTop > scroll.clientHeight * 2) {
+        const first = col.firstChild;
+        const h = first.offsetHeight;
+        pmReadFrom = +first.nextSibling.dataset.from;
+        first.remove();
+        scroll.scrollTo({ top: scroll.scrollTop - h, behavior: "instant" });
+      } else {
+        const last = col.lastChild;
+        pmReadTo = +last.previousSibling.dataset.to;
+        last.remove();
+      }
+    }
+  } finally { pmReadBusy = false; }
+}
+
+$("pmScroll").addEventListener("scroll", () => {
+  if (pmMode !== "reading" || pmReadTick) return;
+  pmReadTick = true;
+  requestAnimationFrame(() => {
+    pmReadTick = false;
+    if (pmMode !== "reading") return;
+    pmExtendReading();
+    /* The anchor is the first word under the top of the column — it is
+       where fullscreen opens and what the pill names. Hit-testing one
+       point beats walking thousands of spans per scroll frame. */
+    const r = $("pmScroll").getBoundingClientRect();
+    let node = null;
+    if (document.caretRangeFromPoint)
+      node = document.caretRangeFromPoint(r.left + r.width / 2, r.top + 110)
+        ?.startContainer;
+    const el = node && (node.nodeType === 1 ? node : node.parentElement);
+    const w = el && el.closest && el.closest(".pm-w[data-i]");
+    if (w) {
+      const before = pmWords[pmAnchor]?.chap;
+      pmAnchor = +w.dataset.i;
+      if (pmWords[pmAnchor]?.chap !== before) pmPaintWhere();
+    }
+  });
+}, { passive: true });
+
+/* -- book pagination: windowed, probe-measured --------------------------- */
+
+function pmPageHTML(page, folio) {
+  if (!page) return `<div class="pm-page pm-blank"></div>`;
+  const w = pmWords[page.start];
+  const chapPage = w && w.chapStart;
+  return `<div class="pm-page${chapPage ? " pm-chapter-page" : ""}">`
+    + `<div class="pm-runhead"><span>${esc(book.title || "Spine")}</span>`
+    + `<span>${esc(pmChapterName(w ? w.chap : 0).split(/\s+[—–-]\s+/)[0])}</span></div>`
+    + pmFlowHTML(page.start, page.end)
+    + (folio ? `<div class="pm-folio">${folio}</div>` : "")
+    + "</div>";
+}
+
+/* Largest word range starting at `start` that fits the page box, capped
+   at the next chapter (a chapter always opens a fresh page). Binary
+   search against a hidden probe at exact page size: ~9 small layouts of
+   a few hundred words, never the whole book. */
+function pmPaginateFrom(start) {
+  const total = pmWords.length;
+  const cap = Math.min(pmNextChapStart(start), start + 900, total);
+  if (!pmProbe) {
+    pmProbe = document.createElement("div");
+    pmProbe.className = "pm-slot pm-probe";
+    $("pmBook").appendChild(pmProbe);
+  }
+  pmProbe.style.width = pmPageW + "px";
+  pmProbe.style.height = pmPageH + "px";
+  let lo = start + 1, hi = cap, best = start + 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    pmProbe.innerHTML = pmPageHTML({ start, end: mid }, "");
+    if (pmProbe.firstChild.scrollHeight <= pmPageH + 1) {
+      best = mid; lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  pmProbe.innerHTML = "";
+  return { start, end: Math.max(start + 1, best) };
+}
+
+const pmAvgWords = () => pmPages.length
+  ? pmPages.reduce((a, p) => a + (p.end - p.start), 0) / pmPages.length
+  : 320;
+
+/* The page ending exactly at targetStart. Paginate forward from an
+   estimate and shift the estimate by the overshoot until a break lands
+   on the target; chapter boundaries make this converge quickly. The
+   fallback underfills rather than overflowing (clipped words are lost
+   words; a short page is just a short page). */
+function pmPrevPages(targetStart) {
+  if (targetStart <= 0) return [];
+  const avg = pmAvgWords();
+  let guess = Math.max(0, targetStart - Math.round(avg * 1.15));
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const collected = [];
+    let at = guess;
+    while (at < targetStart) {
+      const page = pmPaginateFrom(at);
+      collected.push(page);
+      at = page.end;
+    }
+    const diff = at - targetStart;
+    if (diff === 0) return collected.slice(-2);
+    const next = Math.max(0, guess - diff);
+    if (next === guess) break;
+    guess = next;
+  }
+  let boundary = 0;
+  for (const c of pmChapStarts) if (c.word < targetStart) boundary = c.word;
+  const start = Math.max(boundary,
+    Math.min(targetStart - 1, targetStart - Math.round(avg * 0.92)));
+  return [{ start, end: targetStart }];
+}
+
+function pmEnsurePages() {
+  const total = pmWords.length;
+  const wantAhead = pmCur + (pmSpread ? 4 : 3);
+  while (pmPages.length <= wantAhead
+         && pmPages[pmPages.length - 1].end < total)
+    pmPages.push(pmPaginateFrom(pmPages[pmPages.length - 1].end));
+  const wantBehind = pmSpread ? 2 : 1;
+  while (pmCur < wantBehind && pmPages[0].start > 0) {
+    const prev = pmPrevPages(pmPages[0].start);
+    if (!prev.length) break;
+    pmPages = prev.concat(pmPages);
+    pmCur += prev.length;
+    pmSeq0 = Math.max(1, pmSeq0 - prev.length);
+  }
+}
+
+function pmLayoutBook(anchor) {
+  pmCancelTurn();
+  const w = innerWidth, h = innerHeight;
+  pmSpread = w >= 680;
+  pmPageW = pmSpread ? (w - 2) / 2 : w;
+  pmPageH = h;
+  const spread = $("pmSpread");
+  spread.classList.toggle("pm-single", !pmSpread);
+  for (const slot of [$("pmSlotL"), $("pmSlotR")]) {
+    slot.style.width = pmPageW + "px";
+    slot.style.height = pmPageH + "px";
+  }
+  $("pmSlotL").style.display = pmSpread ? "" : "none";
+  pmPages = [pmPaginateFrom(anchor)];
+  pmCur = 0;
+  pmEnsurePages();
+  /* Folios are pages of this layout, estimated from the anchor: exact
+     increments as you turn, an honest approximation of where in the
+     book that is (the window never paginates from page one). */
+  const avg = pmAvgWords();
+  pmSeq0 = Math.max(1, Math.round(anchor / avg) + 1);
+  pmRenderBook();
+  pmEnsurePages();
+  pmRenderBook();
+}
+
+function pmRenderBook() {
+  const folio = i => pmSeq0 + i;
+  $("pmSlotL").innerHTML = pmSpread
+    ? pmPageHTML(pmPages[pmCur], folio(pmCur)) : "";
+  const right = pmSpread ? pmCur + 1 : pmCur;
+  $("pmSlotR").innerHTML = pmPageHTML(pmPages[right], folio(right));
+  if (pmPages[pmCur]) pmAnchor = pmPages[pmCur].start;
+  const w = pmWords[pmAnchor];
+  const total = Math.max(folio(pmPages.length - 1),
+    Math.round(pmWords.length / pmAvgWords()));
+  $("pmFsWhere").innerHTML =
+    `<b>${esc(w ? pmChapterName(w.chap) : "")}</b> · p. ${folio(pmCur)}`
+    + (pmSpread && pmPages[pmCur + 1] ? `–${folio(pmCur + 1)}` : "")
+    + ` / ~${total}`;
+}
+
+/* -- the leaf turn -------------------------------------------------------- */
+
+function pmCancelTurn() {
+  if (pmDrag) { pmDrag.leaf.remove(); pmDrag.cast.remove(); pmDrag = null; }
+  pmTurning = false;
+  $("pmSpread").querySelectorAll(".pm-turn,.pm-cast")
+    .forEach(el => el.remove());
+}
+
+/* Build the turning leaf for a direction. The destination spread is
+   rendered underneath before the leaf lifts; the leaf's front is the
+   page leaving, its back the page arriving on the other side. Returns
+   null at either end of the book. */
+function pmBuildLeaf(dir) {
+  pmEnsurePages();
+  const step = pmSpread ? 2 : 1;
+  const target = pmCur + dir * step;
+  if (target < 0 || target >= pmPages.length) return null;
+  const spread = $("pmSpread");
+  const leaf = document.createElement("div");
+  leaf.className = "pm-turn";
+  const cast = document.createElement("div");
+  cast.className = "pm-cast";
+  const W = pmPageW;
+  leaf.style.left = (pmSpread && dir > 0 ? W + 2 : 0) + "px";
+  leaf.style.width = W + "px";
+  leaf.style.height = pmPageH + "px";
+  leaf.style.transformOrigin = dir > 0 ? "left center" : "right center";
+  cast.style.left = (pmSpread ? (dir > 0 ? 0 : W + 2) : 0) + "px";
+  cast.style.width = W + "px";
+  cast.style.height = pmPageH + "px";
+  const frontIdx = pmSpread ? (dir > 0 ? pmCur + 1 : pmCur) : pmCur;
+  const backIdx = pmSpread ? (dir > 0 ? pmCur + 2 : pmCur - 1) : target;
+  leaf.innerHTML =
+    `<div class="pm-face">${pmPageHTML(pmPages[frontIdx], pmSeq0 + frontIdx)}`
+    + `<div class="pm-sheen"></div></div>`
+    + `<div class="pm-face pm-back">${pmPageHTML(pmPages[backIdx], pmSeq0 + backIdx)}`
+    + `<div class="pm-sheen"></div></div>`;
+  if (pmSpread) {
+    if (dir > 0) $("pmSlotR").innerHTML =
+      pmPageHTML(pmPages[pmCur + 3], pmSeq0 + pmCur + 3);
+    else $("pmSlotL").innerHTML =
+      pmPageHTML(pmPages[pmCur - 2], pmSeq0 + pmCur - 2);
+  } else {
+    $("pmSlotR").innerHTML = pmPageHTML(pmPages[target], pmSeq0 + target);
+  }
+  spread.appendChild(cast);
+  spread.appendChild(leaf);
+  return { dir, target, leaf, cast,
+           sheens: leaf.querySelectorAll(".pm-sheen"), p: 0 };
+}
+
+function pmLeafProgress(t, p) {
+  t.p = p;
+  t.leaf.style.transform = `rotateY(${(t.dir > 0 ? -180 : 180) * p}deg)`;
+  const lift = Math.sin(p * Math.PI);
+  const shade = `rgba(0,0,0,${(0.34 * lift).toFixed(3)})`;
+  t.sheens[0].style.background =
+    `linear-gradient(${t.dir > 0 ? "to left" : "to right"},transparent 55%,${shade})`;
+  t.sheens[1].style.background =
+    `linear-gradient(${t.dir > 0 ? "to right" : "to left"},transparent 55%,${shade})`;
+  t.cast.style.background =
+    `linear-gradient(${t.dir > 0 ? "to left" : "to right"},transparent 40%,`
+    + `rgba(0,0,0,${(0.30 * lift).toFixed(3)}))`;
+}
+
+function pmFinishLeaf(t, complete, fromP) {
+  const toP = complete ? 1 : 0;
+  const dur = Math.max(160, PM_TURN_MS * Math.abs(toP - fromP));
+  const t0 = performance.now();
+  const stepFn = () => {
+    const k = Math.max(0, Math.min(1, (performance.now() - t0) / dur));
+    const e = 1 - Math.pow(1 - k, 3);          // easeOutCubic
+    pmLeafProgress(t, fromP + (toP - fromP) * e);
+    if (k < 1) { requestAnimationFrame(stepFn); return; }
+    t.leaf.remove(); t.cast.remove();
+    pmTurning = false;
+    if (complete) pmCur = t.target;
+    pmRenderBook();
+    pmEnsurePages();
+    pmRenderBook();
+  };
+  requestAnimationFrame(stepFn);
+}
+
+function pmTurn(dir) {
+  if (pmMode !== "book" || pmTurning) return false;
+  if (pmReduced()) {                            // crossfade, no rotation
+    pmEnsurePages();
+    const target = pmCur + dir * (pmSpread ? 2 : 1);
+    if (target < 0 || target >= pmPages.length) return false;
+    pmTurning = true;
+    const spread = $("pmSpread");
+    spread.style.transition = "opacity .16s ease";
+    spread.style.opacity = "0";
+    setTimeout(() => {
+      pmCur = target;
+      pmRenderBook(); pmEnsurePages(); pmRenderBook();
+      spread.style.opacity = "1";
+      setTimeout(() => { spread.style.transition = ""; pmTurning = false; }, 170);
+    }, 170);
+    return true;
+  }
+  const t = pmBuildLeaf(dir);
+  if (!t) return false;
+  pmTurning = true;
+  pmFinishLeaf(t, true, 0);
+  return true;
+}
+
+/* Tap-edge (outer 22%), tap-centre for the pill, swipe, and drag-to-turn
+   (the finger owns the leaf; release past ~35% or with velocity
+   completes, otherwise it settles back). A second finger cancels the
+   whole thing — that is the exit gesture's territory, not a turn. */
+let pmPtr = null;
+const pmPtrs = new Set();
+$("pmBook").addEventListener("pointerdown", e => {
+  if (pmMode !== "book" || e.target.closest("button")) return;
+  pmPtrs.add(e.pointerId);
+  if (pmPtrs.size > 1) {
+    if (pmDrag && !pmTurning) { pmCancelTurn(); pmRenderBook(); }
+    pmPtr = null;
+    return;
+  }
+  pmPtr = { id: e.pointerId, x: e.clientX, y: e.clientY,
+            t: performance.now(), lastX: e.clientX, lastT: performance.now(),
+            vx: 0, dragging: false };
+});
+$("pmBook").addEventListener("pointermove", e => {
+  if (!pmPtr || e.pointerId !== pmPtr.id || pmTurning) return;
+  const now = performance.now();
+  if (now > pmPtr.lastT)
+    pmPtr.vx = (e.clientX - pmPtr.lastX) / (now - pmPtr.lastT);
+  pmPtr.lastX = e.clientX; pmPtr.lastT = now;
+  const dx = e.clientX - pmPtr.x, dy = e.clientY - pmPtr.y;
+  if (!pmPtr.dragging) {
+    if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (pmReduced()) { pmPtr.dragging = true; return; }
+    const t = pmBuildLeaf(dx < 0 ? 1 : -1);
+    if (!t) { pmPtr = null; return; }
+    pmDrag = t;
+    pmPtr.dragging = true;
+  }
+  if (pmDrag)
+    pmLeafProgress(pmDrag,
+      Math.max(0, Math.min(1, Math.abs(dx) / Math.max(1, pmPageW))));
+});
+function pmPtrEnd(e, cancelled) {
+  pmPtrs.delete(e.pointerId);
+  if (!pmPtr || e.pointerId !== pmPtr.id) return;
+  const ptr = pmPtr;
+  pmPtr = null;
+  if (pmTurning) return;
+  const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
+  const dt = performance.now() - ptr.t;
+  if (pmDrag) {
+    const t = pmDrag;
+    pmDrag = null;
+    const flick = Math.abs(ptr.vx) > 0.45
+      && Math.sign(ptr.vx) === (t.dir > 0 ? -1 : 1);
+    pmTurning = true;
+    pmFinishLeaf(t, !cancelled && (t.p > 0.35 || flick), t.p);
+    return;
+  }
+  if (cancelled) return;
+  if (ptr.dragging || Math.abs(dx) > 46) {      // swipe (reduced motion)
+    if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy))
+      pmTurn(dx < 0 ? 1 : -1);
+    return;
+  }
+  if (dt > 500 || Math.hypot(dx, dy) > 12) return;
+  const fx = e.clientX / Math.max(1, innerWidth);
+  if (fx < 0.22) pmTurn(-1);
+  else if (fx > 0.78) pmTurn(1);
+  else pmToggleFsControls();
+}
+$("pmBook").addEventListener("pointerup", e => pmPtrEnd(e, false));
+$("pmBook").addEventListener("pointercancel", e => pmPtrEnd(e, true));
+
+function pmToggleFsControls() {
+  const el = $("pmFsControls");
+  if (el.classList.contains("show")) { pmHideFsControls(); return; }
+  el.classList.add("show");
+  clearTimeout(pmFsTimer);
+  pmFsTimer = setTimeout(pmHideFsControls, 2600);
+}
+function pmHideFsControls() {
+  clearTimeout(pmFsTimer);
+  $("pmFsControls").classList.remove("show");
+}
+$("pmExitFs").onclick = () => { pmHideFsControls(); pmEnterReading(); };
+$("pmFullscreen").onclick = () => pmEnterBook();
+$("btnBookMode").onclick = () =>
+  pmMode === "normal" ? pmEnterReading() : pmExitToNormal();
+
+/* -- multi-finger tap exits ------------------------------------------------
+ * Fingers land near-simultaneously (≤120ms apart), lift within 400ms,
+ * travel ≤24px. A pinch (fingers moving apart/together), a scroll or a
+ * page swipe travels further or lasts longer and never exits. Two
+ * fingers leave reading; three leave fullscreen; two in fullscreen is
+ * ignored/reserved. Pure and exported for the harness tests. */
+function pmClassifyTap(g) {
+  if (!g || g.moved || g.max < 2 || g.max > 3) return 0;
+  if (g.land.length !== g.max) return 0;
+  if (g.land[g.land.length - 1] - g.land[0] > 120) return 0;
+  if (g.end - g.start > 400) return 0;
+  return g.max;
+}
+let pmTap = null;
+addEventListener("touchstart", e => {
+  if (pmMode === "normal") return;
+  const now = performance.now();
+  if (!pmTap) pmTap = { max: 0, start: now, land: [], pts: new Map(),
+                        moved: false, end: 0 };
+  pmTap.max = Math.max(pmTap.max, e.touches.length);
+  pmTap.land.push(now);
+  for (const t of e.touches)
+    if (!pmTap.pts.has(t.identifier))
+      pmTap.pts.set(t.identifier, [t.clientX, t.clientY]);
+}, { passive: true });
+addEventListener("touchmove", e => {
+  if (!pmTap) return;
+  for (const t of e.touches) {
+    const o = pmTap.pts.get(t.identifier);
+    if (o && Math.hypot(t.clientX - o[0], t.clientY - o[1]) > 24)
+      pmTap.moved = true;
+  }
+}, { passive: true });
+addEventListener("touchend", e => {
+  if (!pmTap || e.touches.length) return;
+  const g = pmTap;
+  pmTap = null;
+  g.end = performance.now();
+  const n = pmClassifyTap(g);
+  if (pmMode === "reading" && n === 2) {
+    pmLearned("spine.pm.two");
+    pmExitToNormal();
+  } else if (pmMode === "book" && n === 3) {
+    pmLearned("spine.pm.three");
+    pmHideFsControls();
+    pmEnterReading();
+  }
+}, { passive: true });
+addEventListener("touchcancel", () => { pmTap = null; }, { passive: true });
+
+/* Keys: capture phase, so page mode answers before the transport keys
+   (space must turn a page here, not resume narration). */
+document.addEventListener("keydown", e => {
+  if (pmMode === "normal") return;
+  const typing = /INPUT|TEXTAREA/.test(e.target.tagName)
+    || e.target.isContentEditable;
+  if (typing) return;
+  if (pmMode === "book") {
+    if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+      e.preventDefault(); e.stopPropagation(); pmTurn(1);
+    } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      e.preventDefault(); e.stopPropagation(); pmTurn(-1);
+    } else if (e.key === "Escape") {
+      e.preventDefault(); e.stopPropagation();
+      pmHideFsControls(); pmEnterReading();
+    }
+  } else if (e.key === "Escape"
+             && !$("drawer").classList.contains("open")) {
+    e.preventDefault(); e.stopPropagation();
+    pmExitToNormal();
+  } else if (e.key === " ") {
+    e.preventDefault(); e.stopPropagation();
+    $("pmScroll").scrollBy({ top: $("pmScroll").clientHeight * 0.85,
+                             behavior: pmReduced() ? "instant" : "smooth" });
+  }
+}, true);
+
+/* Fold/unfold, rotation, resize: repaginate around the anchor word.
+   Position is a word index, so place is never lost. Mid-turn, the turn
+   is cancelled and we land on the spread containing the anchor. */
+addEventListener("resize", () => {
+  if (pmMode === "normal") return;
+  clearTimeout(pmResizeTimer);
+  pmResizeTimer = setTimeout(() => {
+    if (pmMode === "book") pmLayoutBook(pmAnchor);
+    else if (pmMode === "reading") pmScrollToAnchor();
+  }, 160);
+});
+
+/* Bluetooth lyrics: the status string the native side reports now drives
+   the icon's blue state and the tooltip instead of being the label.
+   Anything that reads as on/connected/live lights it; off/disconnected
+   wording wins over a stray "on" inside it. */
+function pmPaintGlasses(button, status) {
+  const s = String(status || "");
+  const off = /\b(off|disconnected|not connected|unavailable|no device)\b/i.test(s);
+  const on = !off && /\b(on|connected|live|streaming|active|sending)\b/i.test(s);
+  button.classList.toggle("on", on);
+  button.setAttribute("aria-pressed", String(on));
+  button.title = s && !/^bluetooth lyrics$/i.test(s)
+    ? `Bluetooth lyrics — ${s}` : "Bluetooth lyrics";
+}
+
+pmPaintButton();
+window.SpinePageMode = {
+  enter: pmEnterReading, fullscreen: pmEnterBook, exit: pmExitToNormal,
+  turn: pmTurn, classifyTap: pmClassifyTap,
+  state: () => ({ mode: pmMode, anchor: pmAnchor,
+                  pages: pmPages.map(p => ({ ...p })), cur: pmCur,
+                  spread: pmSpread, readFrom: pmReadFrom, readTo: pmReadTo,
+                  words: pmWords ? pmWords.length : 0 }),
+};
+/* ---- end page mode ----------------------------------------------------- */
 
 /* ---- shared square cover art (Android, desktop and web) ----------------- */
 const COVER_SERVICE = "https://spine-sync.spine-app.workers.dev";
@@ -5852,7 +7094,7 @@ async function syncBookCovers(force) {
   }catch(e){ /* Keep local art offline; retry when the app resumes or at the next poll. */ }
   finally{coverSyncBusy=false;if(coverSyncAgain){coverSyncAgain=false;setTimeout(syncBookCovers,250);}}
 }
-window.SpineCoverChanged=id=>{if(book?.id===id)updateBookCover();syncBookCovers(true);};
+window.SpineCoverChanged=id=>{libCoverCache.delete(id);if(book?.id===id)updateBookCover();syncBookCovers(true);};
 setInterval(()=>{if(!document.hidden)syncBookCovers();},30000);
 window.addEventListener("focus",syncBookCovers);
 document.addEventListener("click",e=>{if(e.target.closest?.("#syncGo"))syncBookCovers();});
