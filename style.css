@@ -2722,7 +2722,17 @@ h1[contenteditable="true"]{border-bottom-color:var(--accent);outline:none}
   padding:3px;display:flex;flex-direction:column;
 }
 .card[hidden],.card .row[hidden]{display:none}
-.card > .row + .row{border-top:1px solid var(--hair)}
+/* Rows in a card are separated by an inset hairline divider, not a
+   border: a border-top on a --r-sm row curves at the ends and reads
+   as a nested card outline (Import, "From this phone"). The line is
+   inset to the row padding and stops short of both edges. It gives
+   way next to a selected pill, which carries its own fill. */
+.card .row{position:relative}
+.card > .row + .row::before{
+  content:"";position:absolute;left:14px;right:14px;top:0;height:1px;
+  background:var(--hair);pointer-events:none;
+}
+.card > .row.on + .row::before,.card > .row + .row.on::before{display:none}
 .card .row{
   display:flex;align-items:center;gap:12px;min-height:56px;
   padding:12px 14px;border-radius:var(--r-sm);text-align:left;width:100%;
@@ -2922,10 +2932,14 @@ h1[contenteditable="true"]{border-bottom-color:var(--accent);outline:none}
 #recvBox:empty{display:none}
 #recvBox{padding:4px 6px 0}
 #addFromFile{padding:12px 14px}
-button.import-row{
+.card button.import-row{
   font:inherit;color:inherit;background:none;border:0;cursor:pointer;
-  font-family:var(--ui);
+  font-family:var(--ui);border-radius:0;
 }
+/* Press fill follows the container only at the outer corners. */
+.card > .import-row:first-child{border-radius:calc(var(--r-md) - 3px) calc(var(--r-md) - 3px) 0 0}
+.card > .import-row:last-child{border-radius:0 0 calc(var(--r-md) - 3px) calc(var(--r-md) - 3px)}
+.card > .import-row:only-child{border-radius:calc(var(--r-md) - 3px)}
 .import-sub{
   font-family:var(--ui);font-size:11.5px;color:var(--muted);margin:2px 0 0;
   letter-spacing:var(--track-ui);line-height:1.5;

@@ -526,7 +526,11 @@ when native code did not change.
   180px SVG tile, pointer-events none, over the fullscreen book
   pages inside the spread and on the turning leaf's back face so
   the sheet matches at rest and mid-turn; heads, controls and
-  toast stay above it) are published for Android
+  toast stay above it), and the 1.1.87 drawer-divider polish
+  (card rows separated by an inset hairline divider instead of a
+  border-top that curved with the row radius and read as a nested
+  card, e.g. Import "From this phone"; import rows lose their
+  per-row radius) are published for Android
   (interface zips built from the 1.1.64 APK interface); all but the
   segbar rule and the Bluetooth button — which exist only in the
   Android interface copy — are also in this repo's web reader
