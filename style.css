@@ -3054,7 +3054,7 @@ h1[contenteditable="true"]{border-bottom-color:var(--accent);outline:none}
   padding-top:calc(max(var(--safe-t),34px) + 18px);
   padding-bottom:calc(96px + var(--safe-b));
 }
-.app.pm-listen-fs .page{padding-top:12px}
+/* no .page padding change: reflowing every segment on entry is ANR bait */
 .pm-listen-fs{position:fixed;left:0;right:0;z-index:40;
   bottom:max(14px,var(--safe-b,0px));
   display:flex;justify-content:center;pointer-events:none;

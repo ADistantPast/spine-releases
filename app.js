@@ -6322,6 +6322,7 @@ const pmNextChapStart = i => {
 /* -- hints: teach the gesture, then stop repeating it ------------------- */
 
 function pmHint(el, key, html) {
+  if (!el) return;
   let learned = false, seen = 0;
   try {
     learned = localStorage.getItem(key) === "1";
@@ -6618,6 +6619,7 @@ function pmPaintListenFs() {
   if (on) pmPaintListenPill();
 }
 function pmPaintListenPill() {
+  try {
   const b = $("pmListenPlay"), w = $("pmListenWhere");
   if (b) b.innerHTML = (typeof wantPlaying !== "undefined" && wantPlaying)
     ? PAUSE_ICON : PLAY_ICON;
@@ -6626,6 +6628,7 @@ function pmPaintListenPill() {
     const name = (ch && ch.name) || book.title || "";
     w.textContent = name;
   }
+  } catch (e) { /* a pill label must never take the reader down */ }
 }
 function pmWakeListenPill() {
   const el = $("pmListenFs");
@@ -6637,18 +6640,30 @@ function pmWakeListenPill() {
 }
 function pmSetListenFs(on) {
   if (pmBookMode) return;
-  pmFullscreen = !!on;
-  if (on) { closeDrawer(); pmRequestImmersive(); }
-  else pmExitImmersive();
-  pmPaintListenFs();
-  if (on) {
-    pmWakeListenPill();
-    pmHint($("pmListenToast"), "spine.pm.listenfs",
-           "<b>Two fingers</b> book · <b>three fingers</b> exit fullscreen");
-    /* Chrome leaving changes the reader height; keep the lit word
-       where follow had it instead of letting it jump. */
-    if (follow) requestAnimationFrame(() =>
-      scrollToTime(audio.currentTime, "instant"));
+  try {
+    pmFullscreen = !!on;
+    /* 1.1.89 crash fix: do NOT call requestFullscreen here. Book
+       fullscreen requests it with narration paused; listening
+       fullscreen kept audio + tracker running through the native
+       custom-view transition and the app died on device. The
+       protected status strip already covers the refused case, so
+       listening fullscreen is pure CSS chrome-hiding — no native
+       fullscreen, no viewport resize storm. */
+    if (!on) pmExitImmersive();
+    pmPaintListenFs();
+    if (on) {
+      pmWakeListenPill();
+      pmHint($("pmListenToast"), "spine.pm.listenfs",
+             "<b>Two fingers</b> book · <b>three fingers</b> exit fullscreen");
+      /* No entry scroll-snap: forcing layout over a whole book's
+         word spans in the entry frame is the ANR-shaped path.
+         Follow-scroll recentres on its own as narration moves. */
+    }
+  } catch (err) {
+    console.error("[page-mode] listening fullscreen failed", err);
+    pmFullscreen = false;
+    try { pmPaintListenFs(); } catch (e) {}
+    try { toast("Fullscreen could not open."); } catch (e) {}
   }
 }
 /* The two boolean setters every entry point goes through. Each one
@@ -7531,6 +7546,11 @@ function pmTapFinish(cancelled) {
      the gesture started. */
   const dest = pmGestureAction(g.state, n);
   if (!dest) return;
+  try { pmTapApply(g, dest); } catch (err) {
+    console.error("[page-mode] gesture failed", err);
+  }
+}
+function pmTapApply(g, dest) {
   pmLearned("spine.pm.gestures");
   pmLearned("spine.pm.three");
   pmLearned("spine.pm.listenfs");
@@ -7632,11 +7652,7 @@ document.addEventListener("keydown", e => {
    Position is a word index, so place is never lost. Mid-turn, the turn
    is cancelled and we land on the spread containing the anchor. */
 addEventListener("resize", () => {
-  if (pmMode === "normal") {
-    if (pmFullscreen && follow)
-      requestAnimationFrame(() => scrollToTime(audio.currentTime, "instant"));
-    return;
-  }
+  if (pmMode === "normal") return;   // follow recentres; no resize snap
   clearTimeout(pmResizeTimer);
   pmResizeTimer = setTimeout(() => {
     if (pmMode === "book") pmLayoutBook(pmAnchor);

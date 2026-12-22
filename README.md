@@ -454,9 +454,9 @@ when native code did not change.
 
 ### Current state (2026-12-21) — update this when it changes
 
-- Latest stable release: **1.1.88** (Android interface-only update; the APK
+- Latest stable release: **1.1.89** (Android interface-only update; the APK
   remains 1.1.64). Previews 1.1.65 (code 84) and 1.1.66 (code 85) exist as
-  pre-releases, so the next version is **1.1.89** and the next Android
+  pre-releases, so the next version is **1.1.90** and the next Android
   `versionCode` is **86**.
 - The 1.1.67 sync-orb toolbar layout change, the 1.1.68 top-bar
   right-padding fix, the 1.1.69 vertical segbar padding fix, the
@@ -537,12 +537,16 @@ when native code did not change.
   snapshot; four states — listening, listening fullscreen with
   chrome hidden, tracker running and a minimal fading pill,
   reading column, fullscreen book; the book button toggles book
-  keeping fullscreen, the reading pill turns fullscreen on)
+  keeping fullscreen, the reading pill turns fullscreen on), and the
+  1.1.89 listening-fullscreen crash fix (no native requestFullscreen
+  from listening fullscreen — pure CSS chrome-hiding over the
+  protected strip — no entry scroll-snap or page-padding reflow,
+  guarded entry with fallback)
   are published for Android
   (interface zips built from the 1.1.64 APK interface); all but the
   segbar rule and the Bluetooth button — which exist only in the
   Android interface copy — are also in this repo's web reader
-  (`shelf.js`/`sw.js` at 1.1.88). None has
+  (`shelf.js`/`sw.js` at 1.1.89). None has
   been applied to the desktop interface copy, and none of these releases
   carries a desktop zip, so Windows sees no interface change in them.
 - Android Auto does not list Spine: the APK has a media session but no car
