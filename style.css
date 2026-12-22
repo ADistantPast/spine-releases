@@ -3036,10 +3036,12 @@ button.import-row{
    is padding protecting that area (Android supplies
    --safe-t/b from native system-bar insets), closed by the same
    1px --hair divider the listening top bar carries, so the two
-   fullscreen modes match. The centred chapter head sits in the
-   strip, clear of the status
-   icons either side. When requestFullscreen() succeeds the insets
-   collapse and the strip settles to its 34px minimum padding. */
+   fullscreen modes match. The strip is two rows: the status-bar
+   row (clock, icons, and on the Fold cover screen the centred
+   punch-hole camera), then a 26px row of its own for the centred
+   chapter head — sharing the status row put the chapter title
+   under the camera. When requestFullscreen() succeeds the insets
+   collapse and the status row settles to its 34px minimum. */
 .pm-book{
   position:fixed;inset:0;z-index:60;background:var(--panel);
   overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;
@@ -3048,14 +3050,14 @@ button.import-row{
   --pm-back:var(--pm-page);
   --pm-shade:rgba(0,0,0,.55);
   --pm-shade-soft:rgba(0,0,0,.16);
-  --pm-strip:max(var(--safe-t),34px);
+  --pm-strip:calc(max(var(--safe-t),34px) + 26px);
 }
 :root[data-theme="light"] .pm-book{
   --pm-shade:rgba(60,50,30,.28);
   --pm-shade-soft:rgba(60,50,30,.10)}
 .pm-striphead{position:absolute;left:0;right:0;top:0;z-index:65;
-  height:var(--pm-strip);display:flex;align-items:center;
-  justify-content:center;padding:0 118px;box-sizing:border-box;
+  height:var(--pm-strip);display:flex;align-items:flex-end;
+  justify-content:center;padding:0 38px 8px;box-sizing:border-box;
   border-bottom:1px solid var(--hair);
   font-family:var(--ui);font-size:9.5px;letter-spacing:.18em;
   text-transform:uppercase;color:var(--muted);opacity:.8;

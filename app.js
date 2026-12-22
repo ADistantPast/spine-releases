@@ -6708,16 +6708,21 @@ function pmSafeInsets() {
   return { t: px("--safe-t"), b: px("--safe-b") };
 }
 
+/* Fullscreen strip height: status row (max(safe-t,34) — clock,
+   icons, cover-screen camera) plus a 26px row for the chapter
+   head below it. Mirrors --pm-strip in CSS; drag/tap Y coords
+   subtract this to land in stage space. */
+function pmStripH() { return Math.max(pmSafeInsets().t, 34) + 26; }
+
 function pmLayoutBook(anchor) {
   pmCancelTurn();
   const w = innerWidth, h = innerHeight;
   const safe = pmSafeInsets();
   pmSpread = w >= 680;
   pmPageW = pmSpread ? w / 2 : w;   // no centre spine line to reserve
-  /* Top strip is pure padding protecting the status-bar area —
-     no divider line; the centred chapter head lives in it.
-     Mirrors --pm-strip in CSS. */
-  const strip = Math.max(safe.t, 34);
+  /* Top strip: status row plus the chapter head's own row below
+     it, closed by the hairline divider. Mirrors --pm-strip. */
+  const strip = pmStripH();
   pmPageH = Math.max(200, h - strip - safe.b);
   const spread = $("pmSpread");
   spread.classList.toggle("pm-single", !pmSpread);
@@ -7109,7 +7114,7 @@ $("pmBook").addEventListener("pointermove", e => {
         || Math.abs(dx) < Math.abs(dy) * 0.55) return;
     if (pmReduced()) { pmPtr.dragging = true; return; }
     const safe = pmSafeInsets();
-    const t = pmBuildLeaf(dx < 0 ? 1 : -1, pmPtr.y - Math.max(34, safe.t));
+    const t = pmBuildLeaf(dx < 0 ? 1 : -1, pmPtr.y - pmStripH());
     if (!t) { pmPtr = null; return; }
     pmDrag = t;
     pmPtr.dragging = true;
@@ -7119,8 +7124,8 @@ $("pmBook").addEventListener("pointermove", e => {
     const safe = pmSafeInsets();
     const point = pmCornerFromDrag(
       pmDrag.corner,
-      { x: pmPtr.x, y: pmPtr.y - Math.max(34, safe.t) },
-      { x: e.clientX, y: e.clientY - Math.max(34, safe.t) },
+      { x: pmPtr.x, y: pmPtr.y - pmStripH() },
+      { x: e.clientX, y: e.clientY - pmStripH() },
       pmDrag.dir, pmDrag.x0, pmPageW, pmPageH);
     pmDrag.dragPoint = point;
     const travel = Math.abs(pmDrag.corner.x - point.x) / (2 * pmPageW);
@@ -7147,13 +7152,13 @@ function pmPtrEnd(e, cancelled) {
   if (cancelled) return;
   if (ptr.dragging || Math.abs(dx) > 46) {      // swipe (reduced motion)
     if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy))
-      pmTurn(dx < 0 ? 1 : -1, ptr.y - Math.max(34, pmSafeInsets().t));
+      pmTurn(dx < 0 ? 1 : -1, ptr.y - pmStripH());
     return;
   }
   if (dt > 500 || Math.hypot(dx, dy) > 12) return;
   const fx = e.clientX / Math.max(1, innerWidth);
-  if (fx < 0.22) pmTurn(-1, e.clientY - Math.max(34, pmSafeInsets().t));
-  else if (fx > 0.78) pmTurn(1, e.clientY - Math.max(34, pmSafeInsets().t));
+  if (fx < 0.22) pmTurn(-1, e.clientY - pmStripH());
+  else if (fx > 0.78) pmTurn(1, e.clientY - pmStripH());
   else pmToggleFsControls();
 }
 $("pmBook").addEventListener("pointerup", e => pmPtrEnd(e, false));
