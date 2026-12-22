@@ -3033,9 +3033,11 @@ button.import-row{
 
 /* fullscreen book: just the book, edge to edge, no chrome. The page
    background runs continuous under the status bar; the top strip
-   is only padding protecting that area (Android supplies
-   --safe-t/b from native system-bar insets) — no divider line.
-   The centred chapter head sits in the strip, clear of the status
+   is padding protecting that area (Android supplies
+   --safe-t/b from native system-bar insets), closed by the same
+   1px --hair divider the listening top bar carries, so the two
+   fullscreen modes match. The centred chapter head sits in the
+   strip, clear of the status
    icons either side. When requestFullscreen() succeeds the insets
    collapse and the strip settles to its 34px minimum padding. */
 .pm-book{
@@ -3054,6 +3056,7 @@ button.import-row{
 .pm-striphead{position:absolute;left:0;right:0;top:0;z-index:65;
   height:var(--pm-strip);display:flex;align-items:center;
   justify-content:center;padding:0 118px;box-sizing:border-box;
+  border-bottom:1px solid var(--hair);
   font-family:var(--ui);font-size:9.5px;letter-spacing:.18em;
   text-transform:uppercase;color:var(--muted);opacity:.8;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
