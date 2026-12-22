@@ -6708,12 +6708,13 @@ function pmSafeInsets() {
   return { t: px("--safe-t"), b: px("--safe-b") };
 }
 
-/* Fullscreen top height: the status row only (max(safe-t,34) —
-   clock, icons, cover-screen camera). The hairline divider
-   closes it and the page starts at that line, running head
-   printed on the page below it. Mirrors --pm-strip in CSS;
-   drag/tap Y coords subtract this to land in stage space. */
-function pmStripH() { return Math.max(pmSafeInsets().t, 34); }
+/* Fullscreen top height: the darker status bar (status row
+   max(safe-t,34) — clock, icons, cover-screen camera — plus
+   10px breathing room) closed by the hairline divider; the
+   page starts below that line, running head printed on the
+   page. Mirrors --pm-bar in CSS; drag/tap Y coords subtract
+   this to land in stage space. */
+function pmStripH() { return Math.max(pmSafeInsets().t, 34) + 10; }
 
 function pmLayoutBook(anchor) {
   pmCancelTurn();
@@ -6721,8 +6722,8 @@ function pmLayoutBook(anchor) {
   const safe = pmSafeInsets();
   pmSpread = w >= 680;
   pmPageW = pmSpread ? w / 2 : w;   // no centre spine line to reserve
-  /* Top: status row and its hairline divider; the page starts
-     at the line. Mirrors --pm-strip. */
+  /* Top: the status bar and its closing divider; the page
+     starts below the line. Mirrors --pm-bar. */
   const strip = pmStripH();
   pmPageH = Math.max(200, h - strip - safe.b);
   const spread = $("pmSpread");

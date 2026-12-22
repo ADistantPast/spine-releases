@@ -3031,16 +3031,18 @@ button.import-row{
 .pm-toast b{color:var(--accent);font-weight:600}
 .pm-fs-toast{bottom:calc(26px + var(--safe-b));z-index:70}
 
-/* fullscreen book: just the book, edge to edge, no chrome. The page
-   background runs continuous under the status bar; the top strip
-   is padding protecting that area (Android supplies
-   --safe-t/b from native system-bar insets), closed by the same
-   1px --hair divider the listening top bar carries, so the two
-   fullscreen modes match. Below the line sits a 26px running-head
-   row: chapter centred on a single page; in a spread, chapter
-   over the left page and the page number over the right, classic
+/* fullscreen book: just the book, edge to edge, no chrome. The
+   status area is a bar a shade darker than the page — recessed
+   behind the sheet, not floating above it (1.1.80) — protecting
+   the system-bar area (Android supplies --safe-t/b from native
+   insets). The 1px --hair divider the listening top bar carries
+   sits at the bar's bottom edge, moved down a little below the
+   status row to close the bar; the page starts under that line.
+   Below it, printed on the page, a 26px running-head row:
+   chapter centred on a single page; in a spread, chapter over
+   the left page and the page number over the right, classic
    book heads — clear of the Fold cover-screen camera, which
-   shares the status row above the line. When
+   shares the status row inside the bar. When
    requestFullscreen() succeeds the insets collapse and the status
    row settles to its 34px minimum. */
 .pm-book{
@@ -3052,22 +3054,28 @@ button.import-row{
   --pm-shade:rgba(0,0,0,.55);
   --pm-shade-soft:rgba(0,0,0,.16);
   --pm-strip:max(var(--safe-t),34px);
-  /* The page itself starts at the divider line under the status
-     row; the running head is printed on the page, dropped a
-     little below the line (1.1.79). */
+  /* Bar = status row + a little breathing room, then the line.
+     The page starts below the line; the running head is printed
+     on the page, dropped a little below it. Bar tint: one step
+     darker than the page in both themes, paper-like. */
+  --pm-bar:calc(var(--pm-strip) + 10px);
+  --pm-bar-bg:var(--field);
   --pm-head:26px;
   --pm-head-drop:10px;
 }
 :root[data-theme="light"] .pm-book{
+  --pm-bar-bg:var(--field-2);
   --pm-shade:rgba(60,50,30,.28);
   --pm-shade-soft:rgba(60,50,30,.10)}
 .pm-strip{position:absolute;left:0;right:0;top:0;z-index:65;
-  height:calc(var(--pm-strip) + var(--pm-head-drop) + var(--pm-head));
+  height:calc(var(--pm-bar) + var(--pm-head-drop) + var(--pm-head));
   pointer-events:none}
-.pm-strip::before{content:"";position:absolute;left:0;right:0;
-  top:var(--pm-strip);border-top:1px solid var(--hair)}
+/* The darker bar and its closing line, as one layer. */
+.pm-strip::before{content:"";position:absolute;left:0;right:0;top:0;
+  height:var(--pm-bar);background:var(--pm-bar-bg);
+  border-bottom:1px solid var(--hair)}
 .pm-head{position:absolute;
-  top:calc(var(--pm-strip) + var(--pm-head-drop));height:var(--pm-head);
+  top:calc(var(--pm-bar) + var(--pm-head-drop));height:var(--pm-head);
   display:flex;align-items:center;justify-content:center;
   padding:2px 38px 0;box-sizing:border-box;
   font-family:var(--ui);font-size:9.5px;letter-spacing:.18em;
@@ -3082,10 +3090,11 @@ button.import-row{
 .pm-head-r{display:none}
 .pm-book.pm-is-spread .pm-head-l{right:50%}
 .pm-book.pm-is-spread .pm-head-r{display:flex;left:50%;right:0}
-/* The page runs all the way up to the divider line — leaf top
-   edge included; no dead band between line and sheet. */
+/* The page runs all the way up to the divider line under the
+   bar — leaf top edge included; no dead band between line and
+   sheet. */
 .pm-stage{position:absolute;left:0;right:0;
-  top:var(--pm-strip);bottom:var(--safe-b)}
+  top:var(--pm-bar);bottom:var(--safe-b)}
 .pm-spread{position:relative;display:flex;width:100%;height:100%;
   perspective:1500px}
 .pm-slot{position:relative;background:var(--pm-page);overflow:hidden;flex:none}
