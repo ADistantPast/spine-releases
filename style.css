@@ -3063,14 +3063,14 @@ button.import-row{
      printed on the page, dropped a little below it. Bar tint:
      one step darker than the page in both themes, paper-like. */
   --pm-bar:calc(var(--pm-strip) + 2px);
-  --pm-bar-shadow:rgba(0,0,0,.22);
+  --pm-bar-shadow:rgba(0,0,0,.28);
   --pm-bar-bg:var(--field);
   --pm-head:26px;
   --pm-head-drop:10px;
 }
 :root[data-theme="light"] .pm-book{
   --pm-bar-bg:var(--field-2);
-  --pm-bar-shadow:rgba(60,50,30,.13)
+  --pm-bar-shadow:rgba(60,50,30,.15);
   --pm-shade:rgba(60,50,30,.28);
   --pm-shade-soft:rgba(60,50,30,.10)}
 /* No stacking context here (z-index:auto): the strip's children
@@ -3086,6 +3086,18 @@ button.import-row{
 .pm-strip::before{content:"";position:absolute;left:0;right:0;top:0;
   z-index:1;height:var(--pm-bar);background:var(--pm-bar-bg);
   border-bottom:1px solid var(--hair)}
+/* The page casts its shadow UP onto the bar, not the bar down
+   onto the page: darkest at the divider, fading up into the bar,
+   so the sheet reads lifted off the recessed bar and a leaf
+   crossing over it keeps that depth. The hard hairline stays at
+   the page's top edge. Layered with the bar (z-index 1, painted
+   after ::before) so the stage and turning leaf (z-index 2+)
+   paint over shadow and bar alike; the leaf's own cast shadow
+   rides in the stage, unclipped over the bar. */
+.pm-strip::after{content:"";position:absolute;left:0;right:0;
+  top:calc(var(--pm-bar) - 18px);height:18px;z-index:1;
+  pointer-events:none;
+  background:linear-gradient(to top,var(--pm-bar-shadow),transparent)}
 .pm-head{position:absolute;z-index:3;
   top:calc(var(--pm-bar) + var(--pm-head-drop));height:var(--pm-head);
   display:flex;align-items:center;justify-content:center;
@@ -3106,9 +3118,6 @@ button.import-row{
    under the bar — no dead band between line and sheet. The
    stage layers over the bar background, so a turning leaf
    rising into the bar area paints over bar and line alike. */
-.pm-stage::before{content:"";position:absolute;left:0;right:0;top:0;height:14px;
-  z-index:4;pointer-events:none;
-  background:linear-gradient(to bottom,var(--pm-bar-shadow),transparent)}
 .pm-stage{position:absolute;left:0;right:0;z-index:2;
   top:var(--pm-bar);bottom:var(--safe-b)}
 .pm-spread{position:relative;display:flex;width:100%;height:100%;

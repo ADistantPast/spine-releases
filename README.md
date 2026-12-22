@@ -454,9 +454,9 @@ when native code did not change.
 
 ### Current state (2026-12-21) — update this when it changes
 
-- Latest stable release: **1.1.82** (Android interface-only update; the APK
+- Latest stable release: **1.1.83** (Android interface-only update; the APK
   remains 1.1.64). Previews 1.1.65 (code 84) and 1.1.66 (code 85) exist as
-  pre-releases, so the next version is **1.1.83** and the next Android
+  pre-releases, so the next version is **1.1.84** and the next Android
   `versionCode` is **86**.
 - The 1.1.67 sync-orb toolbar layout change, the 1.1.68 top-bar
   right-padding fix, the 1.1.69 vertical segbar padding fix, the
@@ -498,12 +498,17 @@ when native code did not change.
   corner riding the bottom edge through the bottom inset so the
   sheet reaches the screen bottom mid-swipe, and play intent
   resynced on exit from book mode so the first play press after
-  reading is never eaten by a stuck flag) are
+  reading is never eaten by a stuck flag), and the
+  1.1.83 shadow-direction fix (the page casts its shadow up onto
+  the top bar, darkest at the divider and fading up, instead of
+  the bar shadowing down onto the page; the hard hairline stays
+  at the page top and the turning leaf's cast shadow rides over
+  the bar) are
   published for Android
   (interface zips built from the 1.1.64 APK interface); all but the
   segbar rule and the Bluetooth button — which exist only in the
   Android interface copy — are also in this repo's web reader
-  (`shelf.js`/`sw.js` at 1.1.82). None has
+  (`shelf.js`/`sw.js` at 1.1.83). None has
   been applied to the desktop interface copy, and none of these releases
   carries a desktop zip, so Windows sees no interface change in them.
 - Android Auto does not list Spine: the APK has a media session but no car
