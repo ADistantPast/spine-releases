@@ -6379,21 +6379,44 @@ function pmEnterReading() {
 function pmEnterBook() {
   if (!book || !segs.length) { toast("Open a book first."); return; }
   if (pmMode === "book") return;
-  if (pmMode === "normal") pmCaptureEntry();
-  closeDrawer();
-  pmMode = "book";
-  pmBuildWords();
-  pmAnchor = Math.max(0, Math.min(pmAnchor, pmWords.length - 1));
-  const app = $("app");
-  app.classList.add("pm-reading", "pm-book");
-  $("pmReading").hidden = true;
-  $("pmBook").hidden = false;
-  pmPaintButton();
-  pmKeepAwake(true);
-  pmHideFsControls();
-  pmLayoutBook(pmAnchor);
-  pmHint($("pmFsToast"), "spine.pm.three",
-         "<b>Three-finger touch</b>&nbsp;to leave fullscreen");
+  const was = pmMode;
+  try {
+    if (pmMode === "normal") pmCaptureEntry();
+    closeDrawer();
+    pmBuildWords();
+    pmAnchor = Math.max(0, Math.min(pmAnchor, pmWords.length - 1));
+    pmMode = "book";
+    const app = $("app");
+    app.classList.add("pm-reading", "pm-book");
+    $("pmReading").hidden = true;
+    $("pmBook").hidden = false;
+    pmPaintButton();
+    pmKeepAwake(true);
+    pmHideFsControls();
+    pmLayoutBook(pmAnchor);
+    pmHint($("pmFsToast"), "spine.pm.three",
+           "<b>Three-finger touch</b>&nbsp;to leave fullscreen");
+  } catch (err) {
+    /* Never leave the app half-entered: a pagination throw on real-book
+       data used to strand pmMode="book" over a hidden reading column,
+       which read as "fullscreen does not work" with no way back but the
+       book button. Fall back to the reading column and say so. */
+    console.error("[page-mode] fullscreen entry failed", err);
+    pmMode = was === "normal" ? "normal" : "reading";
+    const app = $("app");
+    app.classList.remove("pm-book");
+    $("pmBook").hidden = true;
+    if (pmMode === "reading") {
+      app.classList.add("pm-reading");
+      $("pmReading").hidden = false;
+      try { pmRenderReading(pmAnchor); pmPaintWhere(); } catch (e) {}
+    } else {
+      app.classList.remove("pm-reading");
+      $("pmReading").hidden = true;
+    }
+    pmPaintButton();
+    toast("Fullscreen could not open for this book.");
+  }
 }
 
 function pmExitToNormal(silent) {
@@ -6573,7 +6596,15 @@ function pmPaginateFrom(start) {
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     pmProbe.innerHTML = pmPageHTML({ start, end: mid }, "");
-    if (pmProbe.firstChild.scrollHeight <= pmPageH + 1) {
+    const probePage = pmProbe.firstChild;
+    let contentH = probePage.scrollHeight;
+    const lastEl = probePage.lastElementChild;
+    if (lastEl) {
+      const pr = probePage.getBoundingClientRect();
+      const lr = lastEl.getBoundingClientRect();
+      if (lr.height) contentH = Math.max(contentH, lr.bottom - pr.top + 48);
+    }
+    if (contentH <= pmPageH + 1) {
       best = mid; lo = mid + 1;
     } else hi = mid - 1;
   }
@@ -6864,49 +6895,58 @@ function pmHideFsControls() {
   $("pmFsControls").classList.remove("show");
 }
 $("pmExitFs").onclick = () => { pmHideFsControls(); pmEnterReading(); };
-$("pmFullscreen").onclick = () => pmEnterBook();
+let pmFsTapAt = 0;
+const pmFsGo = () => {
+  const now = performance.now();
+  if (now - pmFsTapAt < 600) return;   // pointerup + click are one tap
+  pmFsTapAt = now;
+  pmEnterBook();
+};
+$("pmFullscreen").addEventListener("click", pmFsGo);
+$("pmFullscreen").addEventListener("pointerup", e => {
+  if (e.pointerType === "touch" || e.pointerType === "pen") pmFsGo();
+});
 $("btnBookMode").onclick = () =>
   pmMode === "normal" ? pmEnterReading() : pmExitToNormal();
 
 /* -- multi-finger tap exits ------------------------------------------------
- * Fingers land near-simultaneously (≤120ms apart), lift within 400ms,
- * travel ≤24px. A pinch (fingers moving apart/together), a scroll or a
- * page swipe travels further or lasts longer and never exits. Two
- * fingers leave reading; three leave fullscreen; two in fullscreen is
- * ignored/reserved. Pure and exported for the harness tests. */
+ * Two fingers leave reading; three leave fullscreen; two in fullscreen is
+ * ignored/reserved.
+ *
+ * 1.1.71 shipped a classifier that could almost never fire on a real
+ * touchscreen: it required one touchstart *event* per finger
+ * (land.length === max), but fingers landing together arrive as ONE
+ * touchstart carrying both touches, so a natural two-finger tap recorded
+ * land=[t] with max=2 and was rejected. The harness dispatched synthetic
+ * per-finger events, so it passed there and failed on the Fold. The
+ * windows were also too tight for a human tap (land <=120ms apart, lift
+ * within 400ms, travel <=24px), and .pm-scroll had no touch-action, so
+ * the WebView could claim the second finger for pinch-zoom and cancel
+ * the touch sequence outright.
+ *
+ * Now: land times are recorded per touch identifier, windows are human
+ * (land within 300ms, whole tap within 800ms, travel <=36px), a
+ * touchcancel that still looks like a tap counts (the browser claiming
+ * the gesture is not the reader changing their mind), and CSS sets
+ * touch-action:pan-y on the reading scroller so pinch-zoom never claims
+ * the second finger in the first place. Pure classifier, exported for
+ * the harness tests. */
 function pmClassifyTap(g) {
   if (!g || g.moved || g.max < 2 || g.max > 3) return 0;
-  if (g.land.length !== g.max) return 0;
-  if (g.land[g.land.length - 1] - g.land[0] > 120) return 0;
-  if (g.end - g.start > 400) return 0;
+  const lands = g.land || [];
+  if (lands.length < g.max) return 0;
+  if (Math.max(...lands) - Math.min(...lands) > 300) return 0;
+  if (g.end - g.start > 800) return 0;
   return g.max;
 }
 let pmTap = null;
-addEventListener("touchstart", e => {
-  if (pmMode === "normal") return;
-  const now = performance.now();
-  if (!pmTap) pmTap = { max: 0, start: now, land: [], pts: new Map(),
-                        moved: false, end: 0 };
-  pmTap.max = Math.max(pmTap.max, e.touches.length);
-  pmTap.land.push(now);
-  for (const t of e.touches)
-    if (!pmTap.pts.has(t.identifier))
-      pmTap.pts.set(t.identifier, [t.clientX, t.clientY]);
-}, { passive: true });
-addEventListener("touchmove", e => {
+function pmTapFinish(cancelled) {
   if (!pmTap) return;
-  for (const t of e.touches) {
-    const o = pmTap.pts.get(t.identifier);
-    if (o && Math.hypot(t.clientX - o[0], t.clientY - o[1]) > 24)
-      pmTap.moved = true;
-  }
-}, { passive: true });
-addEventListener("touchend", e => {
-  if (!pmTap || e.touches.length) return;
   const g = pmTap;
   pmTap = null;
   g.end = performance.now();
   const n = pmClassifyTap(g);
+  if (!n) return;
   if (pmMode === "reading" && n === 2) {
     pmLearned("spine.pm.two");
     pmExitToNormal();
@@ -6915,8 +6955,44 @@ addEventListener("touchend", e => {
     pmHideFsControls();
     pmEnterReading();
   }
+}
+addEventListener("touchstart", e => {
+  if (pmMode === "normal") return;
+  const now = performance.now();
+  /* A stale half-gesture (missed touchend, long scroll) must not poison
+     the next tap: start fresh if the last one is old or already moved. */
+  if (pmTap && (now - pmTap.start > 1200 || pmTap.moved)) pmTap = null;
+  if (!pmTap) pmTap = { max: 0, start: now, land: [], pts: new Map(),
+                        moved: false, end: 0 };
+  pmTap.max = Math.max(pmTap.max, e.touches.length);
+  for (const t of e.touches) {
+    if (!pmTap.pts.has(t.identifier)) {
+      pmTap.pts.set(t.identifier, [t.clientX, t.clientY]);
+      pmTap.land.push(now);
+    }
+  }
+  /* Second/third finger down: this is an exit gesture, not a scroll or
+     a pinch. Claim it so the scroller/zoom cannot take it away. */
+  if (e.touches.length >= 2 && e.cancelable) e.preventDefault();
+}, { passive: false });
+addEventListener("touchmove", e => {
+  if (!pmTap) return;
+  for (const t of e.touches) {
+    const o = pmTap.pts.get(t.identifier);
+    if (o && Math.hypot(t.clientX - o[0], t.clientY - o[1]) > 36)
+      pmTap.moved = true;
+  }
+  if (pmTap.max >= 2 && !pmTap.moved && e.cancelable) e.preventDefault();
+}, { passive: false });
+addEventListener("touchend", e => {
+  if (!pmTap || e.touches.length) return;
+  pmTapFinish(false);
 }, { passive: true });
-addEventListener("touchcancel", () => { pmTap = null; }, { passive: true });
+addEventListener("touchcancel", e => {
+  if (!pmTap) return;
+  if (e.touches && e.touches.length) return;
+  pmTapFinish(true);
+}, { passive: true });
 
 /* Keys: capture phase, so page mode answers before the transport keys
    (space must turn a page here, not resume narration). */

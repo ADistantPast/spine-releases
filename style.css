@@ -2971,7 +2971,11 @@ button.import-row{
 }
 .pm-reading[hidden],.pm-book[hidden]{display:none!important}
 .pm-scroll{flex:1;min-height:0;overflow-y:auto;scroll-behavior:smooth;
-  scrollbar-gutter:stable both-edges}
+  scrollbar-gutter:stable both-edges;
+  /* pan-y only: a second finger must reach the two-finger exit
+     gesture, not the WebView's pinch-zoom (which cancels the
+     touch sequence and stranded readers in 1.1.71) */
+  touch-action:pan-y}
 .pm-col{
   max-width:560px;margin:0 auto;padding:34px 22px 60px;
   font-family:var(--read);font-size:21.5px;line-height:1.9;color:var(--text);
@@ -3005,6 +3009,7 @@ button.import-row{
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pm-where b{color:var(--text);font-weight:600}
 .pm-pill-btn{
+  touch-action:manipulation;
   height:42px;padding:0 16px;flex:none;display:inline-flex;align-items:center;
   gap:8px;border-radius:var(--r-md);border:1px solid transparent;
   background:transparent;color:var(--text);
